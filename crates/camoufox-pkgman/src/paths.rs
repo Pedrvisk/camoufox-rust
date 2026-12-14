@@ -128,20 +128,45 @@ pub async fn camoufox_path() -> Result<PathBuf> {
     Ok(install_dir())
 }
 
+/// The directory bundled resources (`properties.json`, addons) are read from.
+/// The macOS app bundle nests them under `Contents/Resources`; on other
+/// platforms they sit directly in the install directory.
+pub fn resources_dir() -> PathBuf {
+    resources_dir_of(&install_dir(), host_os())
+}
+
+fn resources_dir_of(root: &Path, os: OsName) -> PathBuf {
+    if os == OsName::Mac {
+        root.join("Camoufox.app").join("Contents").join("Resources")
+    } else {
+        root.to_path_buf()
+    }
+}
+
+/// Collapses `.` and `..` path components. The macOS launch path is built as
+/// `Contents/Resources/../MacOS/<bin>`, and the browser will not start from a
+/// path that still contains `..`, so the result is cleaned before use.
+fn normalize(path: PathBuf) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            comp => out.push(comp.as_os_str()),
+        }
+    }
+    out
+}
+
 /// Resolves a file inside the install directory (macOS bundles under
 /// `Camoufox.app/Contents/Resources`).
 pub async fn get_path(file: impl AsRef<Path>) -> Result<PathBuf> {
     let root = camoufox_path().await?;
-    let file = file.as_ref();
-    if host_os() == OsName::Mac {
-        Ok(root
-            .join("Camoufox.app")
-            .join("Contents")
-            .join("Resources")
-            .join(file))
-    } else {
-        Ok(root.join(file))
-    }
+    Ok(normalize(
+        resources_dir_of(&root, host_os()).join(file.as_ref()),
+    ))
 }
 
 /// The browser executable path, verifying it exists.
@@ -180,5 +205,46 @@ mod tests {
     fn platform_arch_is_in_matrix() {
         let arch = platform_arch().unwrap();
         assert!(os_arch_matrix(host_os()).contains(&arch));
+    }
+
+    #[test]
+    fn normalize_collapses_parent_dir() {
+        // The macOS launch path is assembled as Resources/../MacOS/<bin>.
+        let clean = normalize(Path::new("Contents/Resources/../MacOS/camoufox").to_path_buf());
+        let names: Vec<&str> = clean
+            .components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .collect();
+        assert_eq!(names, ["Contents", "MacOS", "camoufox"]);
+        assert!(!clean
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir)));
+    }
+
+    #[test]
+    fn normalize_keeps_clean_paths() {
+        let clean = normalize(Path::new("Contents/Resources/addons/ublock").to_path_buf());
+        let names: Vec<&str> = clean
+            .components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .collect();
+        assert_eq!(names, ["Contents", "Resources", "addons", "ublock"]);
+    }
+
+    #[test]
+    fn resources_dir_is_the_bundle_resources_on_macos() {
+        let dir = resources_dir_of(Path::new("camoufox"), OsName::Mac);
+        let names: Vec<&str> = dir
+            .components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .collect();
+        assert_eq!(names, ["camoufox", "Camoufox.app", "Contents", "Resources"]);
+    }
+
+    #[test]
+    fn resources_dir_is_the_install_dir_on_other_oses() {
+        let root = Path::new("camoufox");
+        assert_eq!(resources_dir_of(root, OsName::Lin).as_path(), root);
+        assert_eq!(resources_dir_of(root, OsName::Win).as_path(), root);
     }
 }

@@ -17,7 +17,7 @@ pub use github::{github_authorization_headers, GitHubDownloader};
 pub use install::{extract_zip, install, webdl, CamoufoxFetcher};
 pub use paths::{
     camoufox_path, get_path, install_dir, launch_path, local_data_dir, os_arch_matrix,
-    platform_arch, set_install_dir, INSTALL_DIR_ENV,
+    platform_arch, resources_dir, set_install_dir, INSTALL_DIR_ENV,
 };
 pub use version::{installed_ver_str, CamoufoxVersion, Constraints as CONSTRAINTS};
 
