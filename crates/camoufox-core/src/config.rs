@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rand::Rng;
 use serde::Deserialize;
@@ -29,23 +29,40 @@ pub struct PropertyDef {
 
 /// `loadProperties`: reads `properties.json` from the executable's directory
 /// (when a custom executable is given) or from the install directory.
+///
+/// The macOS app bundle ships `properties.json` under `Contents/Resources`
+/// rather than next to the executable, so when the executable's directory has
+/// no schema the install directory is tried as a fallback.
 pub fn load_properties(
     executable_path: Option<&Path>,
     install_root: &Path,
 ) -> Result<HashMap<String, String>> {
-    let prop_file = match executable_path {
-        Some(path) => path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join("properties.json"),
-        None => install_root.join("properties.json"),
-    };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(path) = executable_path {
+        candidates.push(
+            path.parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("properties.json"),
+        );
+    }
+    candidates.push(install_root.join("properties.json"));
 
-    let data = std::fs::read_to_string(&prop_file).map_err(|e| {
-        CamoufoxError::FileNotFound(format!("Could not read {}: {e}", prop_file.display()))
-    })?;
-    let defs: Vec<PropertyDef> = serde_json::from_str(&data)?;
-    Ok(defs.into_iter().map(|d| (d.property, d.type_)).collect())
+    let mut last_error = None;
+    for prop_file in candidates {
+        match std::fs::read_to_string(&prop_file) {
+            Ok(data) => {
+                let defs: Vec<PropertyDef> = serde_json::from_str(&data)?;
+                return Ok(defs.into_iter().map(|d| (d.property, d.type_)).collect());
+            }
+            Err(e) => last_error = Some((prop_file, e)),
+        }
+    }
+
+    let (prop_file, e) = last_error.expect("candidate list is never empty");
+    Err(CamoufoxError::FileNotFound(format!(
+        "Could not read {}: {e}",
+        prop_file.display()
+    )))
 }
 
 /// `validateType`: checks a JSON value against the declared property type.
@@ -361,5 +378,70 @@ mod tests {
             assert!(random_seed() >= 1);
             assert!(random_seed() <= u32::MAX as u64);
         }
+    }
+
+    #[test]
+    fn load_properties_reads_from_the_install_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("properties.json"),
+            r#"[{"property": "navigator.userAgent", "type": "str"}]"#,
+        )
+        .unwrap();
+
+        let props = load_properties(None, tmp.path()).unwrap();
+        assert_eq!(props.get("navigator.userAgent").unwrap(), "str");
+    }
+
+    #[test]
+    fn load_properties_falls_back_to_the_install_root() {
+        // macOS bundle layout: the executable sits in Contents/MacOS while
+        // properties.json ships in Contents/Resources.
+        let tmp = tempfile::tempdir().unwrap();
+        let exe_dir = tmp.path().join("Contents").join("MacOS");
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        let exe = exe_dir.join("camoufox");
+        std::fs::write(&exe, b"").unwrap();
+
+        let resources = tmp.path().join("Contents").join("Resources");
+        std::fs::create_dir_all(&resources).unwrap();
+        std::fs::write(
+            resources.join("properties.json"),
+            r#"[{"property": "navigator.userAgent", "type": "str"}]"#,
+        )
+        .unwrap();
+
+        let props = load_properties(Some(&exe), &resources).unwrap();
+        assert_eq!(props.get("navigator.userAgent").unwrap(), "str");
+    }
+
+    #[test]
+    fn load_properties_prefers_the_executable_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe_dir = tmp.path().join("bin");
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        let exe = exe_dir.join("camoufox");
+        std::fs::write(&exe, b"").unwrap();
+        std::fs::write(
+            exe_dir.join("properties.json"),
+            r#"[{"property": "screen.width", "type": "uint"}]"#,
+        )
+        .unwrap();
+        // A conflicting schema in the install root must not take precedence.
+        std::fs::write(
+            tmp.path().join("properties.json"),
+            r#"[{"property": "screen.width", "type": "str"}]"#,
+        )
+        .unwrap();
+
+        let props = load_properties(Some(&exe), tmp.path()).unwrap();
+        assert_eq!(props.get("screen.width").unwrap(), "uint");
+    }
+
+    #[test]
+    fn load_properties_errors_when_missing_everywhere() {
+        let tmp = tempfile::tempdir().unwrap();
+        let err = load_properties(None, tmp.path()).unwrap_err();
+        assert!(matches!(err, CamoufoxError::FileNotFound(_)));
     }
 }
