@@ -468,9 +468,11 @@ pub async fn prepare(options: &LaunchOptions) -> Result<PreparedLaunch> {
     );
 
     // Seeds (spacing/audio/canvas): only what the installed browser declares.
+    // `resources_dir` points at the bundle's `Contents/Resources` on macOS,
+    // where `properties.json` actually ships (not next to the executable).
     let known_properties = camoufox_core::config::load_properties(
         options.executable_path.as_deref(),
-        &camoufox_pkgman::install_dir(),
+        &camoufox_pkgman::resources_dir(),
     )
     .unwrap_or_default();
     for seed in SEED_PROPERTIES {
