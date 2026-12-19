@@ -88,32 +88,34 @@ camoufox-store = { version = "0.10", features = ["mysql", "s3"] }
 ## Examples
 
 Runnable programs live in
-[`crates/camoufox-juggler/examples`](crates/camoufox-juggler/examples)
-(run `camoufox fetch` first):
+[`crates/camoufox-juggler/examples`](crates/camoufox-juggler/examples).
+Install the browser once with `camoufox fetch` (or
+`cargo run -p camoufox-cli -- fetch`), then run any of them with
+`cargo run -p camoufox-juggler --example <name>`. Arguments are optional;
+each example falls back to a sensible default.
 
-| Example | What it shows |
-| --- | --- |
-| `scrape` | `LaunchOptions::builder()`, `wait_for_selector`, reading text and links |
-| `proxy` | `ProxyConfig::parse` with credentials, `geoip_auto()` |
-| `orchestrator` | one persona per domain, concurrent sessions, persistent rotation |
-| `har` | recording a page load to a `.har` file |
-| `cloudflare` | getting through Cloudflare challenges |
-| `frames` | finding an iframe's frame, locators and `evaluate` inside it |
-| `drag_and_drop` | `locator.drag_to` and `page.drag_and_drop_with` on a kanban board |
-| `keyboard_mouse` | clicking, select-all, typing, Enter and wheel scrolling |
-| `offline` | `page.set_offline` and what the page sees |
-| `basic_auth` | `HttpCredentials` for a page behind HTTP basic auth |
-| `intercept` | blocking requests, fulfilling one locally, passing the rest |
-| `session_state` | saving cookies and local storage, restoring them in another browser |
-| `screenshot` | PNG/JPEG screenshots, mobile viewport, dark mode |
-| `page_pool` | visiting many URLs with a few reused pages |
-| `browser_pool` | reusing whole browsers across orchestrated sessions |
-| `persona_metrics` | recording outcomes, retiring personas, reading metrics |
+| Area | Example | What it shows | Run |
+| --- | --- | --- | --- |
+| Getting started | [`scrape`](crates/camoufox-juggler/examples/scrape.rs) | `LaunchOptions::builder()`, `wait_for_selector`, reading text and links | `cargo run -p camoufox-juggler --example scrape -- https://news.ycombinator.com ".titleline > a"` |
+| Getting started | [`screenshot`](crates/camoufox-juggler/examples/screenshot.rs) | PNG/JPEG screenshots, a mobile viewport, dark mode | `cargo run -p camoufox-juggler --example screenshot -- https://example.com` |
+| Getting started | [`keyboard_mouse`](crates/camoufox-juggler/examples/keyboard_mouse.rs) | clicking, select-all, typing, Enter and wheel scrolling | `cargo run -p camoufox-juggler --example keyboard_mouse` |
+| Getting started | [`frames`](crates/camoufox-juggler/examples/frames.rs) | finding an iframe's frame, locators and `evaluate` inside it | `cargo run -p camoufox-juggler --example frames` |
+| Getting started | [`drag_and_drop`](crates/camoufox-juggler/examples/drag_and_drop.rs) | `locator.drag_to` and `page.drag_and_drop_with` on a kanban board | `cargo run -p camoufox-juggler --example drag_and_drop` |
+| Network | [`proxy`](crates/camoufox-juggler/examples/proxy.rs) | `ProxyConfig::parse` with credentials, `geoip_auto()` | `cargo run -p camoufox-juggler --example proxy -- "http://user:pass@proxy.example:3128"` |
+| Network | [`basic_auth`](crates/camoufox-juggler/examples/basic_auth.rs) | `HttpCredentials` for a page behind HTTP basic auth | `cargo run -p camoufox-juggler --example basic_auth -- https://httpbin.org/basic-auth/user/pass user pass` |
+| Network | [`offline`](crates/camoufox-juggler/examples/offline.rs) | `page.set_offline` and what the page sees | `cargo run -p camoufox-juggler --example offline -- https://example.com` |
+| Network | [`intercept`](crates/camoufox-juggler/examples/intercept.rs) | blocking requests, fulfilling one locally, passing the rest | `cargo run -p camoufox-juggler --example intercept -- https://example.com` |
+| Network | [`har`](crates/camoufox-juggler/examples/har.rs) | recording a page load to a `.har` file | `cargo run -p camoufox-juggler --example har -- https://example.com session.har` |
+| Network | [`session_state`](crates/camoufox-juggler/examples/session_state.rs) | saving cookies and local storage, restoring them in another browser | `cargo run -p camoufox-juggler --example session_state -- https://example.com` |
+| Scale | [`page_pool`](crates/camoufox-juggler/examples/page_pool.rs) | visiting many URLs with a few reused pages | `cargo run -p camoufox-juggler --example page_pool -- https://example.com https://example.org` |
+| Scale | [`orchestrator`](crates/camoufox-juggler/examples/orchestrator.rs) | one persona per domain, concurrent sessions, persistent rotation | `cargo run -p camoufox-juggler --example orchestrator -- example.com example.org` |
+| Scale | [`browser_pool`](crates/camoufox-juggler/examples/browser_pool.rs) | reusing whole browsers across orchestrated sessions | `cargo run -p camoufox-juggler --example browser_pool` |
+| Scale | [`persona_metrics`](crates/camoufox-juggler/examples/persona_metrics.rs) | recording outcomes, resting/retiring personas, reading metrics | `cargo run -p camoufox-juggler --example persona_metrics -- shop.example news.example` |
+| Scale | [`cloudflare`](crates/camoufox-juggler/examples/cloudflare.rs) | getting through Cloudflare challenges | `cargo run -p camoufox-juggler --example cloudflare -- https://protected.example` |
 
-```bash
-cargo run -p camoufox-juggler --example scrape -- https://news.ycombinator.com ".titleline > a"
-cargo run -p camoufox-juggler --example proxy -- "http://user:pass@proxy.example:3128"
-```
+`frames`, `drag_and_drop` and `keyboard_mouse` need no network (they load
+inline pages); the nightly `Integration` workflow runs them on Linux, macOS
+and Windows.
 
 ## Library
 
