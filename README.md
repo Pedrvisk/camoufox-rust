@@ -25,7 +25,7 @@ crates.io):
 | [`camoufox-geoip`](crates/camoufox-geoip/README.md) | Public IP (proxy-aware) and MaxMind geolocation | [README](crates/camoufox-geoip/README.md) · [docs.rs](https://docs.rs/camoufox-geoip) |
 | [`camoufox-webgl`](crates/camoufox-webgl/README.md) | Weighted WebGL fingerprint sampling from an embedded dataset | [README](crates/camoufox-webgl/README.md) · [docs.rs](https://docs.rs/camoufox-webgl) |
 | [`camoufox-virtdisplay`](crates/camoufox-virtdisplay/README.md) | Xvfb virtual displays (Linux) | [README](crates/camoufox-virtdisplay/README.md) · [docs.rs](https://docs.rs/camoufox-virtdisplay) |
-| [`examples`](examples) | 16 runnable programs (`cargo run --example <name>`), not published | [table below](#examples) |
+| [`examples`](examples) | 24 runnable programs (`cargo run --example <name>`), not published | [table below](#examples) |
 
 ## Quick start
 
@@ -95,14 +95,22 @@ back to a sensible default.
 | Scale | [`browser_pool`](examples/browser_pool.rs) | reusing whole browsers across orchestrated sessions | `cargo run --example browser_pool` |
 | Scale | [`persona_metrics`](examples/persona_metrics.rs) | recording outcomes, resting/retiring personas, reading metrics | `cargo run --example persona_metrics -- shop.example news.example` |
 | Scale | [`cloudflare`](examples/cloudflare.rs) | getting through Cloudflare challenges | `cargo run --example cloudflare -- https://protected.example` |
+| Advanced | [`crawler`](examples/crawler.rs) | multi-domain crawl: orchestrator, sticky personas, browser + page pools, Cloudflare, metrics, auto-resting personas, health restarts | `cargo run --example crawler -- https://example.com/ https://example.org/` |
+| Advanced | [`parallel_tabs`](examples/parallel_tabs.rs) | many isolated pages in parallel from one browser, per-page timeout, retries with backoff | `cargo run --example parallel_tabs -- https://example.com https://example.org` |
+| Advanced | [`rewrite_requests`](examples/rewrite_requests.rs) | rewriting URLs and headers, mocking a JSON API, failing fonts, recording it all to HAR | `cargo run --example rewrite_requests -- https://example.com` |
+| Advanced | [`upload_download`](examples/upload_download.rs) | file chooser interception + upload, catching and saving the resulting download (offline) | `cargo run --example upload_download` |
+| Advanced | [`popups_dialogs`](examples/popups_dialogs.rs) | answering prompt/confirm dialogs, catching `window.open` popups, filling shadow DOM inputs (offline) | `cargo run --example popups_dialogs` |
+| Advanced | [`proxy_rotation`](examples/proxy_rotation.rs) | a browser per proxy from a list, health probe, fingerprint aligned with each exit IP | `cargo run --example proxy_rotation -- proxies.txt https://example.com` |
+| Advanced | [`fingerprint_audit`](examples/fingerprint_audit.rs) | launching several stored personas and checking every surface matches the fingerprint | `cargo run --example fingerprint_audit -- 3` |
+| Advanced | [`resilient_scrape`](examples/resilient_scrape.rs) | telling `JugglerError` cases apart: retry timeouts, relaunch dead browsers, skip script errors | `cargo run --example resilient_scrape -- https://example.com https://example.invalid` |
 
 Scheduled automations written in Rhai live in
 [`examples/automation`](examples/automation) (see
 [camoufox-automation](crates/camoufox-automation/README.md)).
 
-`frames`, `drag_and_drop` and `keyboard_mouse` need no network (they load
-inline pages); the nightly `Integration` workflow runs them on Linux, macOS
-and Windows.
+`frames`, `drag_and_drop`, `keyboard_mouse`, `upload_download` and
+`popups_dialogs` need no network (they load inline pages); the nightly
+`Integration` workflow runs them on Linux, macOS and Windows.
 
 ## Environment
 

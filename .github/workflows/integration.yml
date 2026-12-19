@@ -63,3 +63,5 @@ jobs:
           cargo run --example frames
           cargo run --example drag_and_drop
           cargo run --example keyboard_mouse
+          cargo run --example upload_download
+          cargo run --example popups_dialogs

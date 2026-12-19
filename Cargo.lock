@@ -354,8 +354,11 @@ version = "0.10.0"
 dependencies = [
  "camoufox",
  "camoufox-core",
+ "camoufox-geoip",
  "camoufox-juggler",
+ "camoufox-store",
  "futures-util",
+ "serde_json",
  "tokio",
 ]
 

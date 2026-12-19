@@ -296,7 +296,9 @@ pub async fn solve(page: &JugglerPage, options: &CloudflareOptions) -> Result<Cl
     tracing::info!("cloudflare {} challenge detected", kind.label());
 
     let deadline = tokio::time::Instant::now() + options.timeout;
-    let mut rng = rand::thread_rng();
+    // `StdRng` (unlike `thread_rng`) is `Send`, so `solve` can run inside
+    // `tokio::spawn`.
+    let mut rng = <rand::rngs::StdRng as rand::SeedableRng>::from_entropy();
     let mut clicks = 0u32;
     loop {
         if cleared(&probe, kind) {
@@ -473,6 +475,12 @@ async fn humanized_click(
 
 #[cfg(test)]
 mod tests {
+    #[allow(dead_code)]
+    fn solve_is_send(page: &'static JugglerPage, options: &'static CloudflareOptions) {
+        fn assert_send<T: Send>(_: T) {}
+        assert_send(super::solve(page, options));
+    }
+
     use super::*;
     use rand::rngs::StdRng;
     use rand::SeedableRng;

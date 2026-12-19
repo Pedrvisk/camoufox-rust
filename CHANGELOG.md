@@ -72,6 +72,8 @@ workspace.
 
 ### Fixed
 
+- `cloudflare::solve` is `Send` again (it held a `thread_rng` across
+  awaits), so it can run inside `tokio::spawn`.
 - Keyboard input never reached the page: key events were sent as
   `keyDown`/`keyUp`/`rawKeyDown` with a `modifiers` field, which Juggler
   rejects. They are now `keydown`/`keyup` without it (`press_key`,
@@ -79,6 +81,9 @@ workspace.
 
 ### Added
 
+- Advanced examples: `crawler`, `parallel_tabs`, `rewrite_requests`,
+  `upload_download`, `popups_dialogs`, `proxy_rotation`,
+  `fingerprint_audit`, `resilient_scrape`.
 - Drag & drop: `JugglerPage::drag_and_drop` / `drag_and_drop_with` and
   `Locator::drag_to` fire the HTML5 drag events (`dragstart`, `dragover`,
   `drop`, `dragend`) through Juggler's native drag session.

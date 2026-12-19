@@ -14,8 +14,11 @@ publish = false
 camoufox.workspace = true
 camoufox-core.workspace = true
 camoufox-juggler.workspace = true
+camoufox-geoip.workspace = true
+camoufox-store.workspace = true
 tokio.workspace = true
 futures-util.workspace = true
+serde_json.workspace = true
 
 [[example]]
 name = "basic_auth"
@@ -30,8 +33,16 @@ name = "cloudflare"
 path = "cloudflare.rs"
 
 [[example]]
+name = "crawler"
+path = "crawler.rs"
+
+[[example]]
 name = "drag_and_drop"
 path = "drag_and_drop.rs"
+
+[[example]]
+name = "fingerprint_audit"
+path = "fingerprint_audit.rs"
 
 [[example]]
 name = "frames"
@@ -62,12 +73,32 @@ name = "page_pool"
 path = "page_pool.rs"
 
 [[example]]
+name = "parallel_tabs"
+path = "parallel_tabs.rs"
+
+[[example]]
 name = "persona_metrics"
 path = "persona_metrics.rs"
 
 [[example]]
+name = "popups_dialogs"
+path = "popups_dialogs.rs"
+
+[[example]]
 name = "proxy"
 path = "proxy.rs"
+
+[[example]]
+name = "proxy_rotation"
+path = "proxy_rotation.rs"
+
+[[example]]
+name = "resilient_scrape"
+path = "resilient_scrape.rs"
+
+[[example]]
+name = "rewrite_requests"
+path = "rewrite_requests.rs"
 
 [[example]]
 name = "scrape"
@@ -80,3 +111,7 @@ path = "screenshot.rs"
 [[example]]
 name = "session_state"
 path = "session_state.rs"
+
+[[example]]
+name = "upload_download"
+path = "upload_download.rs"
