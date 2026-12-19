@@ -371,19 +371,19 @@ impl JugglerBrowser {
     /// Configures the browser-level proxy (credentials supported natively —
     /// no extension needed: Juggler answers the proxy auth prompts itself).
     pub async fn set_browser_proxy(&self, proxy: &ProxyConfig) -> Result<()> {
-        let parsed = parse_proxy(proxy)?;
+        let parsed = proxy.endpoint()?;
         self.connection
             .send_command(
                 None,
                 "Browser.setBrowserProxy",
                 protocol::proxy_options(
                     None,
-                    &parsed.proxy_type,
+                    parsed.scheme.firefox_type(),
                     &parsed.host,
                     parsed.port,
                     parsed.username.as_deref(),
                     parsed.password.as_deref(),
-                    &bypass_list(proxy),
+                    &proxy.bypass_list(),
                 ),
                 DEFAULT_COMMAND_TIMEOUT,
             )
@@ -518,76 +518,6 @@ impl JugglerBrowser {
     }
 }
 
-/// Parsed proxy parts for the Juggler protocol.
-struct ParsedProxy {
-    proxy_type: String,
-    host: String,
-    port: u16,
-    username: Option<String>,
-    password: Option<String>,
-}
-
-fn parse_proxy(proxy: &ProxyConfig) -> Result<ParsedProxy> {
-    let url = proxy.server.trim();
-    let (scheme, rest) = match url.split_once("://") {
-        Some(parts) => parts,
-        None => ("http", url),
-    };
-    let proxy_type = match scheme.to_ascii_lowercase().as_str() {
-        "http" => "http",
-        "https" => "https",
-        "socks5" | "socks5h" => "socks",
-        "socks4" | "socks4a" => "socks4",
-        other => {
-            return Err(JugglerError::Protocol(format!(
-                "unsupported proxy scheme '{other}'"
-            )))
-        }
-    }
-    .to_string();
-    // Strip credentials embedded in the server URL (user:pass@host:port).
-    let rest = match rest.rsplit_once('@') {
-        Some((_, host_part)) => host_part,
-        None => rest,
-    };
-    let (host, port) = match rest.rsplit_once(':') {
-        Some((host, port)) => (
-            host.to_string(),
-            port.parse::<u16>().map_err(|_| {
-                JugglerError::Protocol(format!("invalid proxy port in '{}'", proxy.server))
-            })?,
-        ),
-        None => {
-            return Err(JugglerError::Protocol(format!(
-                "proxy server '{}' has no port",
-                proxy.server
-            )))
-        }
-    };
-    Ok(ParsedProxy {
-        proxy_type,
-        host,
-        port,
-        username: proxy.username.clone(),
-        password: proxy.password.clone(),
-    })
-}
-
-fn bypass_list(proxy: &ProxyConfig) -> Vec<String> {
-    proxy
-        .bypass
-        .as_deref()
-        .map(|bypass| {
-            bypass
-                .split(',')
-                .map(str::trim)
-                .filter(|entry| !entry.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// Builds a page for a popup and hands it to the subscribers (dropping
 /// closed ones). Without subscribers the popup is ignored.
 fn dispatch_popup(
@@ -698,46 +628,5 @@ mod tests {
         let page = popups.next().await.unwrap();
         assert_eq!(page.target_id, "t3");
         assert_eq!(page.session_id, "s");
-    }
-
-    #[test]
-    fn parses_proxy_servers() {
-        let parsed = parse_proxy(&ProxyConfig {
-            server: "http://proxy.example.com:8080".into(),
-            username: Some("user".into()),
-            password: Some("pass".into()),
-            bypass: Some("localhost,127.0.0.1".into()),
-        })
-        .unwrap();
-        assert_eq!(parsed.proxy_type, "http");
-        assert_eq!(parsed.host, "proxy.example.com");
-        assert_eq!(parsed.port, 8080);
-        assert_eq!(parsed.username.as_deref(), Some("user"));
-        assert_eq!(
-            bypass_list(&ProxyConfig {
-                server: String::new(),
-                username: None,
-                password: None,
-                bypass: Some("localhost, 127.0.0.1,".into()),
-            }),
-            vec!["localhost".to_string(), "127.0.0.1".to_string()]
-        );
-
-        let parsed = parse_proxy(&ProxyConfig {
-            server: "socks5://127.0.0.1:1080".into(),
-            username: None,
-            password: None,
-            bypass: None,
-        })
-        .unwrap();
-        assert_eq!(parsed.proxy_type, "socks");
-
-        assert!(parse_proxy(&ProxyConfig {
-            server: "http://noport.example.com".into(),
-            username: None,
-            password: None,
-            bypass: None,
-        })
-        .is_err());
     }
 }

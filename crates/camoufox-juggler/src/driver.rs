@@ -79,15 +79,8 @@ pub async fn launch_with_juggler(options: &LaunchOptions) -> Result<JugglerBrows
 
     // Proxy with credentials: native Juggler proxy configuration.
     if let Some(proxy) = options.proxy.as_ref() {
-        if proxy.username.is_some()
-            || proxy.password.is_some()
-            || embedded_credentials(&proxy.server)
-        {
-            browser.set_browser_proxy(&normalize_proxy(proxy)).await?;
-        } else if !proxy.server.trim().is_empty() {
-            browser
-                .set_browser_proxy(&merge_embedded(proxy.clone()))
-                .await?;
+        if !proxy.server.trim().is_empty() {
+            browser.set_browser_proxy(proxy).await?;
         }
     }
 
@@ -95,46 +88,6 @@ pub async fn launch_with_juggler(options: &LaunchOptions) -> Result<JugglerBrows
     log::info!("juggler: connected (version {version}, userAgent {user_agent})");
 
     Ok(browser)
-}
-
-fn embedded_credentials(server: &str) -> bool {
-    let rest = server
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(server);
-    rest.contains('@')
-}
-
-/// Lifts `user:pass@` embedded in the server URL into the credential fields.
-fn merge_embedded(mut proxy: camoufox::builder::ProxyConfig) -> camoufox::builder::ProxyConfig {
-    let rest = proxy
-        .server
-        .clone()
-        .split_once("://")
-        .map(|(_, rest)| rest.to_string())
-        .unwrap_or_else(|| proxy.server.clone());
-    if let Some((credentials, host)) = rest.rsplit_once('@') {
-        if let Some((user, pass)) = credentials.split_once(':') {
-            proxy.username = Some(user.to_string());
-            proxy.password = Some(pass.to_string());
-        }
-        let scheme = proxy
-            .server
-            .split_once("://")
-            .map(|(scheme, _)| format!("{scheme}://"))
-            .unwrap_or_default();
-        proxy.server = format!("{scheme}{host}");
-    }
-    proxy
-}
-
-/// Empty-credential proxies pass through untouched.
-fn normalize_proxy(proxy: &camoufox::builder::ProxyConfig) -> camoufox::builder::ProxyConfig {
-    if embedded_credentials(&proxy.server) {
-        merge_embedded(proxy.clone())
-    } else {
-        proxy.clone()
-    }
 }
 
 /// `Result` adapter for callers using [`CamoufoxError`].

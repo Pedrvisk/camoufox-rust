@@ -19,64 +19,19 @@ use crate::builder::ProxyConfig;
 
 /// Whether the server URL embeds `user:pass@`.
 pub fn server_has_credentials(server: &str) -> bool {
-    let rest = server
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(server);
-    rest.contains('@')
-}
-
-/// Strips `user:pass@` from a proxy URL.
-pub fn strip_credentials(server: &str) -> String {
-    match server.split_once("://") {
-        Some((scheme, rest)) => match rest.rsplit_once('@') {
-            Some((_, host)) => format!("{scheme}://{host}"),
-            None => server.to_string(),
-        },
-        None => server.to_string(),
+    ProxyConfig {
+        server: server.to_string(),
+        ..Default::default()
     }
+    .has_credentials()
 }
 
-/// Parsed proxy server parts.
-struct ParsedServer<'a> {
-    proxy_type: &'static str,
-    host: String,
-    port: u16,
-    credentials: Option<(&'a str, &'a str)>,
-}
-
-/// Splits a proxy server URL into type/host/port and embedded credentials.
-fn parse(server: &str) -> Result<ParsedServer<'_>> {
-    let (scheme, rest) = server
-        .split_once("://")
-        .map(|(scheme, rest)| (scheme.to_ascii_lowercase(), rest))
-        .unwrap_or(("http".to_string(), server));
-    let proxy_type = match scheme.as_str() {
-        "http" | "https" => "http",
-        "socks5" | "socks5h" => "socks",
-        "socks4" | "socks4a" => "socks4",
-        other => {
-            return Err(CamoufoxError::InvalidProxy(format!(
-                "unsupported proxy scheme '{other}'"
-            )))
-        }
-    };
-    let (credentials, host_port) = match rest.rsplit_once('@') {
-        Some((credentials, host_port)) => (credentials.split_once(':'), host_port),
-        None => (None, rest),
-    };
-    let (host, port) = host_port
-        .rsplit_once(':')
-        .ok_or_else(|| CamoufoxError::InvalidProxy(format!("proxy '{server}' has no port")))?;
-    let port: u16 = port
-        .parse()
-        .map_err(|_| CamoufoxError::InvalidProxy(format!("bad port in '{server}'")))?;
-    Ok(ParsedServer {
-        proxy_type,
-        host: host.to_string(),
-        port,
-        credentials,
-    })
+/// Strips `user:pass@` from a proxy URL (unparsable input is returned as is).
+pub fn strip_credentials(server: &str) -> String {
+    match ProxyConfig::parse(server) {
+        Ok(proxy) => proxy.server,
+        Err(_) => server.to_string(),
+    }
 }
 
 /// FNV-1a hash for stable extension directory names.
@@ -99,14 +54,10 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 /// Credentials from `ProxyConfig.username`/`password` win over credentials
 /// embedded in the server URL.
 pub fn provision(proxy: ProxyConfig, parent: &Path) -> Result<PathBuf> {
-    let parsed = parse(&proxy.server)?;
-    let (username, password) = match (proxy.username, proxy.password) {
-        (Some(username), Some(password)) => (username, password),
-        _ => parsed
-            .credentials
-            .map(|(user, pass)| (user.to_string(), pass.to_string()))
-            .unwrap_or_else(|| (String::new(), String::new())),
-    };
+    let parsed = proxy.endpoint()?;
+    let proxy_type = parsed.scheme.firefox_type();
+    let username = parsed.username.clone().unwrap_or_default();
+    let password = parsed.password.clone().unwrap_or_default();
     if username.is_empty() || password.is_empty() {
         return Err(CamoufoxError::InvalidProxy(
             "proxy authentication requires both username and password".into(),
@@ -115,7 +66,7 @@ pub fn provision(proxy: ProxyConfig, parent: &Path) -> Result<PathBuf> {
 
     let fingerprint = format!(
         "{}|{}|{}|{}|{}",
-        parsed.proxy_type, parsed.host, parsed.port, username, password
+        proxy_type, parsed.host, parsed.port, username, password
     );
     let dir = parent.join(format!(
         "camoufox-proxy-auth-{:016x}",
@@ -124,7 +75,7 @@ pub fn provision(proxy: ProxyConfig, parent: &Path) -> Result<PathBuf> {
 
     write_extension(
         &dir,
-        parsed.proxy_type,
+        proxy_type,
         &parsed.host,
         parsed.port,
         &username,
@@ -268,24 +219,6 @@ mod tests {
         assert!(!server_has_credentials("http://h:1"));
         assert_eq!(strip_credentials("http://u:p@h:1"), "http://h:1");
         assert_eq!(strip_credentials("http://h:1"), "http://h:1");
-    }
-
-    #[test]
-    fn parses_servers() {
-        let parsed = parse("socks5://h:1080").unwrap();
-        assert_eq!(parsed.proxy_type, "socks");
-        assert_eq!(parsed.host, "h");
-        assert_eq!(parsed.port, 1080);
-        assert!(parsed.credentials.is_none());
-
-        let parsed = parse("http://u:p@h:3128").unwrap();
-        assert_eq!(parsed.proxy_type, "http");
-        assert_eq!(parsed.host, "h");
-        assert_eq!(parsed.port, 3128);
-        assert_eq!(parsed.credentials, Some(("u", "p")));
-
-        assert!(parse("http://noport").is_err());
-        assert!(parse("ftp://h:1").is_err());
     }
 
     #[test]

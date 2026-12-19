@@ -273,7 +273,7 @@ async fn run(cli: Cli) -> Result<()> {
                 HeadlessMode::Off
             };
             if let Some(server) = proxy_server {
-                options.proxy = Some(parse_proxy_server(&server, None, None));
+                options.proxy = Some(parse_proxy_server(&server, None, None)?);
             }
             let mut browser = launch(&options).await?;
             println!(
@@ -403,7 +403,7 @@ async fn launch_command(args: LaunchArgs<'_>) -> Result<()> {
         options.disable_coop = true;
     }
     if let Some(server) = proxy_server {
-        options.proxy = Some(parse_proxy_server(server, proxy_username, proxy_password));
+        options.proxy = Some(parse_proxy_server(server, proxy_username, proxy_password)?);
     }
     if let Some(id) = persona {
         options.persona = Some(load_persona(store, id).await?);
@@ -796,27 +796,20 @@ fn now_seconds() -> u64 {
         .unwrap_or_default()
 }
 
-fn parse_proxy_server(server: &str, username: Option<&str>, password: Option<&str>) -> ProxyConfig {
-    // user:pass@host:port embedded in the URL.
-    let (embedded_user, embedded_pass, server) = match server.split_once("://") {
-        Some((scheme, rest)) => match rest.rsplit_once('@') {
-            Some((credentials, host)) => {
-                let (user, pass) = credentials
-                    .split_once(':')
-                    .map(|(u, p)| (u.to_string(), p.to_string()))
-                    .unwrap_or((credentials.to_string(), String::new()));
-                (Some(user), Some(pass), format!("{scheme}://{host}"))
-            }
-            None => (None, None, server.to_string()),
-        },
-        None => (None, None, server.to_string()),
-    };
-    ProxyConfig {
-        server,
-        username: username.map(str::to_string).or(embedded_user),
-        password: password.map(str::to_string).or(embedded_pass),
-        bypass: None,
+fn parse_proxy_server(
+    server: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Result<ProxyConfig> {
+    // Embedded `user:pass@` is lifted out; explicit flags win over it.
+    let mut proxy = ProxyConfig::parse(server)?;
+    if let Some(username) = username {
+        proxy.username = Some(username.to_string());
     }
+    if let Some(password) = password {
+        proxy.password = Some(password.to_string());
+    }
+    Ok(proxy)
 }
 
 /// Minimal unix timestamp → `YYYY-MM-DD` renderer (no chrono dependency).
@@ -869,18 +862,20 @@ mod tests {
 
     #[test]
     fn proxy_server_parsing() {
-        let proxy = parse_proxy_server("http://user:pass@host:3128", None, None);
+        let proxy = parse_proxy_server("http://user:pass@host:3128", None, None).unwrap();
         assert_eq!(proxy.server, "http://host:3128");
         assert_eq!(proxy.username.as_deref(), Some("user"));
         assert_eq!(proxy.password.as_deref(), Some("pass"));
 
-        let proxy = parse_proxy_server("socks5://host:1080", Some("u"), Some("p"));
+        let proxy = parse_proxy_server("socks5://host:1080", Some("u"), Some("p")).unwrap();
         assert_eq!(proxy.server, "socks5://host:1080");
         assert_eq!(proxy.username.as_deref(), Some("u"));
 
-        let proxy = parse_proxy_server("host:3128", None, None);
-        assert_eq!(proxy.server, "host:3128");
+        let proxy = parse_proxy_server("host:3128", None, None).unwrap();
+        assert_eq!(proxy.server, "http://host:3128");
         assert!(proxy.username.is_none());
+
+        assert!(parse_proxy_server("ftp://host:21", None, None).is_err());
     }
 
     #[test]

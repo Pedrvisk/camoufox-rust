@@ -20,7 +20,9 @@
 
 pub mod builder;
 pub mod launch;
+pub mod proxy;
 pub mod proxyauth;
 
 pub use builder::{prepare, LaunchOptions, PreparedLaunch};
 pub use launch::launch;
+pub use proxy::{ProxyConfig, ProxyEndpoint, ProxyScheme};

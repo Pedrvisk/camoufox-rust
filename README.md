@@ -524,7 +524,31 @@ the best pass rate. Notes:
 - Success is never guaranteed — Cloudflare adapts. The solver never
   fabricates tokens; it only waits and clicks as a human would.
 
-## Authenticated proxies
+## Proxies
+
+`ProxyConfig::parse` accepts every common spelling and is the single parser
+used by the launcher, the proxy-auth extension, the Juggler driver and the
+CLI:
+
+```rust
+use camoufox::ProxyConfig;
+
+// host:port defaults to http://; user:pass@ is lifted into the fields
+// (percent-decoded); socks5h/socks4a and IPv6 hosts are understood.
+let proxy = ProxyConfig::parse("socks5://user:p%40ss@10.0.0.1:1080")?
+    .with_bypass("localhost,*.internal");
+assert_eq!(proxy.server, "socks5://10.0.0.1:1080");
+assert_eq!(proxy.password.as_deref(), Some("p@ss"));
+
+let endpoint = proxy.endpoint()?; // scheme, host, port, effective credentials
+let url = proxy.to_url();         // credentials re-embedded, percent-encoded
+```
+
+Supported schemes are `http` (the default, port 80), `https` (port 443),
+`socks5`/`socks5h` and `socks4`/`socks4a` (a port is required). Explicit
+`username`/`password` fields win over credentials embedded in `server`.
+
+### Authenticated proxies
 
 Firefox ignores credentials in `--proxy-server`. Two native paths make
 `user:pass@host:port` work:
@@ -759,8 +783,9 @@ Items marked ✅ are done.
   `page.wait_for_selector`, instead of clicking by coordinates.
 - **Frames:** a frame/iframe API (`evaluate` only runs in the main frame
   today).
-- **Proxy:** a single `ProxyConfig::parse` built on the `url` crate,
-  replacing the five current parsers.
+- ✅ **Proxy:** a single `ProxyConfig::parse` built on the `url` crate
+  (percent-encoded credentials, IPv6, default ports) replaces the five
+  hand-written parsers.
 - **`LaunchOptions`:** a builder, since the struct has more than 30 fields.
 - **`examples/`:** runnable examples for scraping, authenticated proxies,
   the orchestrator, HAR and Cloudflare.

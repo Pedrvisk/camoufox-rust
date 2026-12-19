@@ -32,28 +32,7 @@ pub enum HeadlessMode {
     Virtual,
 }
 
-/// Proxy configuration (server URL with optional credentials).
-///
-/// # Note on authenticated proxies
-///
-/// Firefox ignores credentials embedded in `--proxy-server`
-/// (`http://user:pass@host:port`). Two native paths make them work:
-///
-/// - [`crate::launch::launch`] provisions a proxy-auth WebExtension
-///   ([`crate::proxyauth`]) that answers the auth challenge.
-/// - The `camoufox-juggler` driver passes them to `Browser.setBrowserProxy`,
-///   which the Juggler protocol handles natively.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct ProxyConfig {
-    /// Proxy server URL (e.g. `http://host:port`).
-    pub server: String,
-    /// Optional username.
-    pub username: Option<String>,
-    /// Optional password.
-    pub password: Option<String>,
-    /// Optional bypass list.
-    pub bypass: Option<String>,
-}
+pub use crate::proxy::ProxyConfig;
 
 /// Full launch configuration.
 #[derive(Debug, Clone, Default)]
@@ -345,7 +324,7 @@ pub async fn prepare(options: &LaunchOptions) -> Result<PreparedLaunch> {
     }
 
     // Proxy URL.
-    let proxy_url = options.proxy.as_ref().map(proxy_to_url);
+    let proxy_url = options.proxy.as_ref().map(ProxyConfig::to_url);
 
     // Geolocation via geoip.
     if let Some(geoip) = &options.geoip {
@@ -481,31 +460,4 @@ pub async fn prepare(options: &LaunchOptions) -> Result<PreparedLaunch> {
         spoofs_window_dimensions: spoofs_window_dimensions(&config),
         config,
     })
-}
-
-/// Renders a [`ProxyConfig`] as a URL with embedded credentials.
-fn proxy_to_url(proxy: &ProxyConfig) -> String {
-    let mut server = proxy.server.clone();
-    if !server.contains("://") {
-        server = format!("http://{server}");
-    }
-    match (&proxy.username, &proxy.password) {
-        (Some(username), Some(password)) => {
-            if let Some(position) = server.find("://") {
-                let (scheme, rest) = server.split_at(position + 3);
-                format!("{scheme}{username}:{password}@{rest}")
-            } else {
-                server
-            }
-        }
-        (Some(username), None) => {
-            if let Some(position) = server.find("://") {
-                let (scheme, rest) = server.split_at(position + 3);
-                format!("{scheme}{username}@{rest}")
-            } else {
-                server
-            }
-        }
-        _ => server,
-    }
 }

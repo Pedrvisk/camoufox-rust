@@ -193,10 +193,7 @@ pub async fn launch(options: &LaunchOptions) -> Result<LaunchedBrowser> {
     // install directory.
     let mut options = options;
     if let Some(proxy) = options.proxy.clone() {
-        if proxy.username.is_some()
-            || proxy.password.is_some()
-            || crate::proxyauth::server_has_credentials(&proxy.server)
-        {
+        if proxy.has_credentials() {
             let extension = crate::proxyauth::provision(proxy, &profile_dir)?;
             options
                 .addons
