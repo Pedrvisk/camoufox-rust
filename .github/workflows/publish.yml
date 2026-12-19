@@ -1,7 +1,8 @@
 name: Publish to crates.io
 
 # Runs automatically when a GitHub Release is published (the release's tag
-# must match the workspace version, e.g. v0.11.0), or by hand. Crates are
+# must match the workspace version, e.g. v0.11.0), from the "New release"
+# workflow (workflow_call), or by hand. Crates are
 # published one by one in dependency order; a crate whose version is
 # already on crates.io is skipped, so re-running after a partial failure is
 # safe. A manual run is a dry run unless "dry_run" is unchecked. Needs the
@@ -17,6 +18,15 @@ on:
         description: "Only package and verify (no upload)"
         type: boolean
         default: true
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.11.0); must match the workspace version"
+        type: string
+        required: true
+      dry_run:
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -36,14 +46,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || '' }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Release tag must match the workspace version
-        if: ${{ github.event_name == 'release' }}
+        if: ${{ github.event_name == 'release' || inputs.tag }}
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
           version=$(cargo metadata --no-deps --format-version 1 \
             | jq -r '.packages[] | select(.name == "camoufox") | .version')
@@ -56,7 +68,7 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Dry run
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        if: ${{ inputs.dry_run }}
         run: cargo publish --workspace --locked --dry-run
 
       - name: Publish

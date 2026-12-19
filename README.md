@@ -212,7 +212,11 @@ downloads hit the public GitHub API (60 requests/hour per IP unauthenticated).
 
 ## Releasing
 
-Publishing a GitHub Release whose tag matches the workspace version (for
+One click: bump the version and the CHANGELOG on `main`, then run Actions >
+**New release** > Run workflow; it tags `v<version>`, creates the GitHub
+Release, builds the CLI binaries and publishes the crates.
+
+Publishing a GitHub Release by hand whose tag matches the workspace version (for
 example `v0.11.0`) builds the CLI archives and publishes every crate to
 crates.io automatically. Crates already published at that version are
 skipped, so the "Publish to crates.io" workflow can be re-run safely.
