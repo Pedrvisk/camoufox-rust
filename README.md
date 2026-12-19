@@ -842,8 +842,9 @@ Items marked ✅ are done.
 
 #### 4. Architecture
 
-- **`page.rs`:** split into modules (navigation, runtime, DOM, network,
-  media).
+- ✅ **`page.rs`:** split into `page/` modules (navigation, runtime, DOM,
+  network, media, dialogs) around a core with the page state and its event
+  loop; the public API is unchanged.
 - **Typed protocol:** serde structs for params and results instead of
   `serde_json::Value`.
 - ✅ **Errors:** `JugglerError::Command { method, message, data }`,
