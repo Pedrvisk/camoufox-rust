@@ -35,7 +35,11 @@ whole API, including everything that was already there.
 - **Scheduled automations** — the new optional `camoufox-automation`
   crate runs Rhai scripts on cron, interval or one-off schedules, with a
   run history, encrypted secrets and `camoufox auto` in the CLI (see
-  [its README](crates/camoufox-automation/README.md))
+  [its README](crates/camoufox-automation/README.md)): a scheduler daemon
+  (`auto serve`, also as a system service) with retries, missed-run and
+  overlap policies, webhooks, retention, `--dry-run`, history export to
+  JSON/CSV, an optional MySQL store and script commands for tabs,
+  iframes, uploads, downloads, element screenshots and TOTP codes
 - **Auto-waiting selectors** — `page.locator(css)` re-queries on every
   action and waits until the element is attached, visible, enabled and
   editable before `click`, `fill`, `hover`, `press`, `text_content`…;
@@ -101,6 +105,11 @@ whole API, including everything that was already there.
   persona to one proxy (least used first, kept across runs); proxies get
   their own metrics and `set_proxy_retirement_policy` benches the ones
   that get blocked, moving their personas elsewhere
+- **Network idle, uploads & element shots** —
+  `page.wait_for_network_idle`, `locator.set_input_files` (no file
+  chooser), `locator.screenshot` and `page.screenshot_area`
+- **Reliable scrolling** — `wheel_and_wait` returns once Firefox's
+  smooth scroll has ended
 
 ## Quick start
 
@@ -114,8 +123,8 @@ As a library:
 
 ```toml
 [dependencies]
-camoufox = "0.10"
-camoufox-juggler = "0.10"
+camoufox = "0.11"
+camoufox-juggler = "0.11"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -204,7 +213,7 @@ downloads hit the public GitHub API (60 requests/hour per IP unauthenticated).
 ## Releasing
 
 Publishing a GitHub Release whose tag matches the workspace version (for
-example `v0.10.0`) builds the CLI archives and publishes every crate to
+example `v0.11.0`) builds the CLI archives and publishes every crate to
 crates.io automatically. Crates already published at that version are
 skipped, so the "Publish to crates.io" workflow can be re-run safely.
 

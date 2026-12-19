@@ -11,8 +11,8 @@ parallel with page and browser pools.
 
 ```toml
 [dependencies]
-camoufox = "0.10"
-camoufox-juggler = "0.10"
+camoufox = "0.11"
+camoufox-juggler = "0.11"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 

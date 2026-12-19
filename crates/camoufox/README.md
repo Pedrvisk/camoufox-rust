@@ -12,8 +12,8 @@ use [camoufox-juggler](https://crates.io/crates/camoufox-juggler).
 
 ```toml
 [dependencies]
-camoufox = "0.10"
-camoufox-core = "0.10"
+camoufox = "0.11"
+camoufox-core = "0.11"
 ```
 
 ## Preparing and launching

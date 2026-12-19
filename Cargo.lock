@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "camoufox"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "camoufox-core",
  "camoufox-geoip",
@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "camoufox-automation"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "camoufox-cli"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "camoufox",
  "camoufox-automation",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "camoufox-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "quick-xml",
  "rand 0.8.8",
@@ -348,7 +348,7 @@ dependencies = [
 
 [[package]]
 name = "camoufox-examples"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "camoufox",
  "camoufox-core",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "camoufox-geoip"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "camoufox-core",
  "camoufox-pkgman",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "camoufox-juggler"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base64 0.22.1",
  "camoufox",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "camoufox-pkgman"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "camoufox-core",
  "dirs",
@@ -418,7 +418,7 @@ dependencies = [
 
 [[package]]
 name = "camoufox-store"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -437,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "camoufox-virtdisplay"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "camoufox-core",
  "nix 0.29.0",
@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "camoufox-webgl"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "camoufox-core",
  "rand 0.8.8",

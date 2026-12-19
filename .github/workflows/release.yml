@@ -1,8 +1,8 @@
 name: Release
 
 # Builds the `camoufox` CLI for every platform and attaches the archives to
-# a GitHub Release. Runs when a `v*` tag is pushed (e.g. `git tag v0.10.0 &&
-# git push origin v0.10.0`), or by hand for an existing tag.
+# a GitHub Release. Runs when a `v*` tag is pushed (e.g. `git tag v0.11.0 &&
+# git push origin v0.11.0`), or by hand for an existing tag.
 
 on:
   push:
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to build and release (e.g. v0.10.0)"
+        description: "Existing tag to build and release (e.g. v0.11.0)"
         required: true
 
 permissions:

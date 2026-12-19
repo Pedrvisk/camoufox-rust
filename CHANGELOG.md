@@ -5,6 +5,15 @@ workspace.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-19
+
+This release adds the optional `camoufox-automation` crate (scheduled Rhai
+automations with `camoufox auto` in the CLI), video recording, per-persona
+proxies, browser pools, persona retirement and a fully typed protocol. It
+has small breaking changes: automation timestamps are `jiff` types instead
+of `chrono`, and `RotationBookkeeping` gained fields, so struct literals
+need `..Default::default()` (see "Changed").
+
 ### Added (automation)
 
 - New optional crate `camoufox-automation` for scheduled automations

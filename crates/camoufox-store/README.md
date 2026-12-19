@@ -10,8 +10,8 @@ S3-compatible storage.
 
 ```toml
 [dependencies]
-camoufox-store = "0.10"                                        # SQLite only
-# camoufox-store = { version = "0.10", features = ["mysql", "s3"] }
+camoufox-store = "0.11"                                        # SQLite only
+# camoufox-store = { version = "0.11", features = ["mysql", "s3"] }
 ```
 
 ## Personas
@@ -54,7 +54,7 @@ The CLI ships every backend. As a library, `camoufox-store` enables only
 `sqlite` by default; opt into the others with its features:
 
 ```toml
-camoufox-store = { version = "0.10", features = ["mysql", "s3"] }
+camoufox-store = { version = "0.11", features = ["mysql", "s3"] }
 ```
 
 ---

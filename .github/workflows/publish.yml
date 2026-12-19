@@ -1,7 +1,7 @@
 name: Publish to crates.io
 
 # Runs automatically when a GitHub Release is published (the release's tag
-# must match the workspace version, e.g. v0.10.0), or by hand. Crates are
+# must match the workspace version, e.g. v0.11.0), or by hand. Crates are
 # published one by one in dependency order; a crate whose version is
 # already on crates.io is skipped, so re-running after a partial failure is
 # safe. A manual run is a dry run unless "dry_run" is unchecked. Needs the
