@@ -87,6 +87,10 @@ enum AutoAction {
         /// Override a var: --var key=value (repeatable; JSON values allowed).
         #[arg(long = "var", value_name = "KEY=VALUE")]
         vars: Vec<String>,
+        /// Run the browser steps but send nothing: http_request calls and
+        /// webhooks are only recorded, state_set lasts for this run only.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Start the scheduler: runs every enabled automation on its schedule
     /// until Ctrl+C.
@@ -375,6 +379,7 @@ pub async fn run(args: AutoArgs) -> Result<()> {
             target,
             headed,
             vars,
+            dry_run,
         } => {
             let id = if is_file(&target) {
                 let (record, outcome) = svc.add_file(Path::new(&target)).await?;
@@ -388,6 +393,7 @@ pub async fn run(args: AutoArgs) -> Result<()> {
             let mut opts = camoufox_automation::runner::RunOptions {
                 headless: headed.then_some(false),
                 on_event: Some(std::sync::Arc::new(print_event)),
+                dry_run,
                 ..Default::default()
             };
             for kv in vars {
@@ -401,6 +407,9 @@ pub async fn run(args: AutoArgs) -> Result<()> {
             let run = svc.run_now(&id, opts).await?;
             println!();
             print_run_summary(&run);
+            if dry_run {
+                println!("dry run: no HTTP call or webhook was sent");
+            }
             if run.status.is_failure()
                 || run.status == camoufox_automation::model::RunStatus::Cancelled
             {

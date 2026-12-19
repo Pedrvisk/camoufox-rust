@@ -170,3 +170,82 @@ async fn prune_keeps_the_newest_runs() {
         .unwrap();
     assert_eq!(left.len(), 2);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dry_run_sends_nothing_and_records_what_it_would_send() {
+    let svc = service();
+    let (base, seen) = capture_server().await;
+    svc.set_secret("api_token", "t0ken").await.unwrap();
+    let script = format!(
+        r#"config(#{{
+            id: "dry",
+            on_success: #{{ webhook: "{base}/ok" }},
+        }});
+        let r = http_request(#{{
+            method: "POST",
+            url: "{base}/api",
+            headers: #{{ authorization: `Bearer ${{secret("api_token")}}` }},
+            json: #{{ price: 42 }},
+        }});
+        if !r.ok {{ fail("not ok"); }}
+        emit("dry", dry_run());
+        emit("stand_in", r.dry_run);
+        let before = state_get("count");
+        state_set("count", 7);
+        emit("seen_in_run", state_get("count"));
+        emit("before", before);"#
+    );
+    svc.add_script(&script, None, None).await.unwrap();
+
+    let run = svc
+        .run_now(
+            "dry",
+            RunOptions {
+                dry_run: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(run.status, RunStatus::Succeeded, "{:?}", run.error);
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "{:?}",
+        seen.lock().unwrap()
+    );
+    assert_eq!(run.outputs["dry"], true);
+    assert_eq!(run.outputs["stand_in"], true);
+    assert_eq!(run.outputs["seen_in_run"], 7);
+
+    let events = svc.events(&run.id, 0).await.unwrap();
+    assert!(
+        events[0].message.starts_with("dry run started"),
+        "{events:?}"
+    );
+    let http = events
+        .iter()
+        .find(|e| e.message == format!("dry run: would send POST {base}/api"))
+        .unwrap_or_else(|| panic!("{events:?}"));
+    let data = http.data.as_ref().unwrap();
+    assert_eq!(data["dry_run"], true);
+    assert_eq!(data["body"], r#"{"price":42}"#);
+    assert_eq!(data["headers"]["authorization"], "Bearer ***");
+    assert!(events
+        .iter()
+        .any(|e| e.message == format!("dry run: would send success webhook to {base}/ok")));
+
+    // Nothing of the dry run lasts: no state, no last status.
+    assert_eq!(svc.store().get_state("dry", "count").await.unwrap(), None);
+    assert_eq!(svc.get("dry").await.unwrap().last_status, None);
+
+    // A real run sends both and keeps the state.
+    let run = svc.run_now("dry", RunOptions::default()).await.unwrap();
+    assert_eq!(run.status, RunStatus::Succeeded, "{:?}", run.error);
+    assert_eq!(run.outputs["dry"], false);
+    let paths: Vec<String> = seen.lock().unwrap().iter().map(|r| r.0.clone()).collect();
+    assert_eq!(paths, ["/api", "/ok"]);
+    assert_eq!(
+        svc.store().get_state("dry", "count").await.unwrap(),
+        Some(serde_json::json!(7))
+    );
+}

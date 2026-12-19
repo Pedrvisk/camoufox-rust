@@ -36,6 +36,7 @@ emit("title", page.evaluate("document.title"));
 - [State between runs](#state-between-runs)
 - [Running on a schedule](#running-on-a-schedule)
 - [Run history](#run-history)
+- [Dry runs](#dry-runs)
 - [Webhooks](#webhooks)
 - [Running as a service](#running-as-a-service)
 - [Old runs](#old-runs)
@@ -176,6 +177,7 @@ maps (`#{}`). On top of that, a script has the following.
 | `http_request(#{...})` | Any HTTP call, see [HTTP calls](#http-calls) |
 | `now()`, `now_ms()` | Current time as RFC 3339 text, or as Unix milliseconds |
 | `run_id()` | This run's id |
+| `dry_run()` | `true` in a [dry run](#dry-runs) |
 
 The value of the script's last expression is saved as the run's result.
 
@@ -328,6 +330,34 @@ A run is `queued`, `running`, `succeeded`, `failed`, `timed_out`, `cancelled` or
 used. Old runs are deleted according to `keep_runs`, `keep_days` and
 `keep_failed_days`. Pinned runs are never deleted.
 
+## Dry runs
+
+`auto run --dry-run` runs the script, browser steps included, but sends nothing
+out. Use it to try a script that posts to an API or fires webhooks without
+spamming them:
+
+```bash
+camoufox auto run price_watch.rhai --dry-run
+```
+
+In a dry run:
+
+- `http_request` sends nothing. The timeline gets a `dry run: would send POST
+  https://…` line, and its details (`auto show-run --json`) hold the method, the
+  final URL with its query, the headers and the start of the body, with secrets
+  masked. The script gets a stand-in answer:
+  `#{ status: 200, ok: true, dry_run: true, headers: #{}, json: (), text: "" }`.
+  Code that reads fields of `r.json` should check `dry_run()` first.
+- `on_success`, `on_failure` and `on_recovered` webhooks are not sent. The
+  timeline shows each one that would have gone out, with its payload.
+- `state_set` keeps values for this run only, so the next real run still sees
+  the stored state. `state_get` reads the stored state, or what this run set.
+- The run is saved in the history like any other (its first timeline line says
+  `dry run started`), but it does not count as the automation's last run, so it
+  never triggers `on_recovered` later.
+
+From Rust, set `RunOptions { dry_run: true, .. }`.
+
 ## Webhooks
 
 ```rhai
@@ -421,7 +451,7 @@ default is `$CAMOUFOX_AUTOMATION_STORE`, otherwise SQLite in the data folder.
 | `auto show <id> [--script]` | Settings and script (`--script > file.rhai` exports it) |
 | `auto enable <id>`, `auto disable <id>` | Turns scheduling on or off |
 | `auto rm <id>` | Removes an automation and its history |
-| `auto run <file\|id> [--headed] [--var k=v]` | Runs now and prints each step; exits with code 2 on failure |
+| `auto run <file\|id> [--headed] [--var k=v] [--dry-run]` | Runs now and prints each step; exits with code 2 on failure. `--dry-run` sends no HTTP call or webhook, see [Dry runs](#dry-runs) |
 | `auto serve [--watch dir] [--concurrency N]` | The scheduler |
 | `auto history [id] [--status s] [-n 20]` | Past runs |
 | `auto show-run <run-id> [--json]` | Everything a run recorded |

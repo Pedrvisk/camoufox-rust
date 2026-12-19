@@ -295,3 +295,38 @@ fn auto_serve_runs_a_watched_script_on_schedule() {
     assert!(calls[0].body.contains("cli_serve"), "{calls:?}");
     check_saved_run(data.path(), &run_id, "cli_serve", &server.base);
 }
+
+#[test]
+#[ignore = "launches Camoufox"]
+fn auto_run_dry_run_loads_the_page_but_sends_nothing() {
+    let data = tempfile::tempdir().unwrap();
+    let server = LocalServer::start();
+    let file = data.path().join("cli_dry.rhai");
+    // A dry run answers http_request with `json: ()`, so skip reading it.
+    let body = script("cli_dry", "", &server.base).replace(
+        r#"emit("api", r.json.received);"#,
+        r#"emit("dry", dry_run());"#,
+    );
+    std::fs::write(&file, body).unwrap();
+
+    let out = stdout(camoufox(data.path()).args(["run", file.to_str().unwrap(), "--dry-run"]));
+    assert!(out.contains("dry run: would send POST"), "{out}");
+    assert!(out.contains("no HTTP call or webhook was sent"), "{out}");
+    assert!(server.api_calls().is_empty(), "{:?}", server.api_calls());
+    // The browser still loaded the page from the server.
+    assert!(server
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|s| s.path.starts_with("/page")));
+
+    let runs = runs_with_status(data.path(), "cli_dry", "succeeded");
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let json: serde_json::Value = serde_json::from_str(&stdout(
+        camoufox(data.path()).args(["show-run", &runs[0], "--json"]),
+    ))
+    .unwrap();
+    assert_eq!(json["run"]["outputs"]["dry"], true);
+    assert_eq!(json["run"]["outputs"]["title"], "Hello automation");
+}

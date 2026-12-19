@@ -119,10 +119,18 @@ fn request(ctx: &ScriptContext, opts: Map) -> RhaiResult<Map> {
         req = req.multipart(form);
     }
 
+    let request = req
+        .build()
+        .map_err(|e| format!("http_request: {}", ctx.redact(&e.to_string())))?;
+    if ctx.is_dry_run() {
+        return Ok(dry_run(ctx, &request));
+    }
+
     let start = Instant::now();
     let shown_url = ctx.redact(&url);
+    let client = ctx.http.clone();
     let outcome = ctx.handle.block_on(async move {
-        let resp = req.send().await?;
+        let resp = client.execute(request).await?;
         let status = resp.status().as_u16();
         let headers: Vec<(String, String)> = resp
             .headers()
@@ -174,4 +182,55 @@ fn request(ctx: &ScriptContext, opts: Map) -> RhaiResult<Map> {
             Err(format!("http_request: {msg}").into())
         }
     }
+}
+
+/// Records the request a dry run would have sent and answers with a stand-in
+/// response: `#{ status: 200, ok: true, dry_run: true, json: (), text: "" }`.
+fn dry_run(ctx: &ScriptContext, request: &reqwest::Request) -> Map {
+    let method = request.method().as_str().to_string();
+    let url = ctx.redact(request.url().as_str());
+    let headers: serde_json::Map<String, serde_json::Value> = request
+        .headers()
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.to_string(),
+                serde_json::Value::String(ctx.redact(v.to_str().unwrap_or(""))),
+            )
+        })
+        .collect();
+    let body = match request.body() {
+        None => serde_json::Value::Null,
+        Some(b) => match b.as_bytes() {
+            Some(bytes) => {
+                let text: String = String::from_utf8_lossy(bytes)
+                    .chars()
+                    .take(EXCERPT)
+                    .collect();
+                serde_json::Value::String(ctx.redact(&text))
+            }
+            None => serde_json::Value::String("<multipart form>".into()),
+        },
+    };
+    ctx.record_blocking(
+        EventKind::Http,
+        Level::Info,
+        &format!("dry run: would send {method} {url}"),
+        None,
+        Some(serde_json::json!({
+            "dry_run": true,
+            "method": method,
+            "url": url,
+            "headers": headers,
+            "body": body,
+        })),
+    );
+    let mut out = Map::new();
+    out.insert("status".into(), Dynamic::from(200 as INT));
+    out.insert("ok".into(), Dynamic::from(true));
+    out.insert("dry_run".into(), Dynamic::from(true));
+    out.insert("headers".into(), Dynamic::from_map(Map::new()));
+    out.insert("json".into(), Dynamic::UNIT);
+    out.insert("text".into(), Dynamic::from(String::new()));
+    out
 }

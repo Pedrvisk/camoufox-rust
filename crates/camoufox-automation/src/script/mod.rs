@@ -3,7 +3,7 @@
 //! In scope: `browser` (opens pages, launching Camoufox on first use) and
 //! `vars` (the `config()` vars). Functions: `config`, `log`, `warn`,
 //! `emit`, `fail`, `sleep`, `human_sleep`, `secret`, `state_get`,
-//! `state_set`, `now`, `now_ms`, `run_id`, `http_request`. Pages and
+//! `state_set`, `now`, `now_ms`, `run_id`, `dry_run`, `http_request`. Pages and
 //! locators expose the browser actions (`page.navigate(url)`,
 //! `page.locator(sel).click()`, …). See the crate README for the list.
 //!
@@ -49,6 +49,9 @@ pub struct ScriptContext {
     http: reqwest::Client,
     cancel: Arc<AtomicBool>,
     on_event: Option<EventCallback>,
+    dry_run: bool,
+    /// `state_set` values of a dry run, kept for the run only.
+    dry_state: Mutex<std::collections::HashMap<String, Option<serde_json::Value>>>,
 }
 
 impl ScriptContext {
@@ -82,7 +85,21 @@ impl ScriptContext {
                 .unwrap_or_default(),
             cancel: Arc::new(AtomicBool::new(false)),
             on_event,
+            dry_run: false,
+            dry_state: Mutex::new(Default::default()),
         }
+    }
+
+    /// In a dry run `http_request` records what it would send instead of
+    /// sending it.
+    pub fn with_dry_run(mut self, dry_run: bool) -> Self {
+        self.dry_run = dry_run;
+        self
+    }
+
+    /// Whether this is a dry run.
+    pub fn is_dry_run(&self) -> bool {
+        self.dry_run
     }
 
     /// Flag that stops the script at its next operation.
@@ -112,7 +129,7 @@ impl ScriptContext {
         out
     }
 
-    fn redact_json(&self, value: serde_json::Value) -> serde_json::Value {
+    pub(crate) fn redact_json(&self, value: serde_json::Value) -> serde_json::Value {
         if self.redactions.lock().unwrap().is_empty() {
             return value;
         }
@@ -362,6 +379,9 @@ fn register_globals(engine: &mut Engine, ctx: &Arc<ScriptContext>) {
     engine.register_fn("config", |_: Map| {});
 
     let c = ctx.clone();
+    engine.register_fn("dry_run", move || c.dry_run);
+
+    let c = ctx.clone();
     engine.register_fn("log", move |v: Dynamic| {
         c.record_blocking(EventKind::Log, Level::Info, &text_of(&v), None, None)
     });
@@ -414,6 +434,9 @@ fn register_globals(engine: &mut Engine, ctx: &Arc<ScriptContext>) {
     });
     let c = ctx.clone();
     engine.register_fn("state_get", move |key: &str| -> RhaiResult<Dynamic> {
+        if let Some(v) = c.dry_state.lock().unwrap().get(key) {
+            return Ok(v.as_ref().map(json_to_dynamic).unwrap_or(Dynamic::UNIT));
+        }
         let v = c
             .handle
             .block_on(c.store.get_state(&c.automation_id, key))
@@ -426,6 +449,17 @@ fn register_globals(engine: &mut Engine, ctx: &Arc<ScriptContext>) {
         move |key: &str, v: Dynamic| -> RhaiResult<()> {
             let json = dynamic_to_json(&v);
             let value = (!json.is_null()).then_some(json);
+            if c.dry_run {
+                c.record_blocking(
+                    EventKind::Log,
+                    Level::Info,
+                    &format!("dry run: state '{key}' kept for this run only"),
+                    None,
+                    None,
+                );
+                c.dry_state.lock().unwrap().insert(key.to_string(), value);
+                return Ok(());
+            }
             c.handle
                 .block_on(c.store.set_state(&c.automation_id, key, value.as_ref()))
                 .map_err(|e| e.to_string().into())

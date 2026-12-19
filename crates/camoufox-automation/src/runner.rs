@@ -40,6 +40,10 @@ pub struct RunOptions {
     pub vars: std::collections::BTreeMap<String, serde_json::Value>,
     /// Live event callback.
     pub on_event: Option<EventCallback>,
+    /// Run the script without sending anything: `http_request` and the
+    /// webhooks record what they would send, `state_set` lasts for the run
+    /// only and the automation's last-run fields are left alone.
+    pub dry_run: bool,
 }
 
 impl Default for RunOptions {
@@ -51,6 +55,7 @@ impl Default for RunOptions {
             headless: None,
             vars: Default::default(),
             on_event: None,
+            dry_run: false,
         }
     }
 }
@@ -132,20 +137,28 @@ pub async fn execute(
     let store = svc.store.clone();
     store.save_run(&run).await?;
 
-    let ctx = Arc::new(ScriptContext::new(
-        run.id.clone(),
-        automation.id.clone(),
-        tokio::runtime::Handle::current(),
-        store.clone(),
-        svc.secrets.clone(),
-        store::artifacts_dir(),
-        opts.on_event.clone(),
-    ));
+    let ctx = Arc::new(
+        ScriptContext::new(
+            run.id.clone(),
+            automation.id.clone(),
+            tokio::runtime::Handle::current(),
+            store.clone(),
+            svc.secrets.clone(),
+            store::artifacts_dir(),
+            opts.on_event.clone(),
+        )
+        .with_dry_run(opts.dry_run),
+    );
     ctx.record(
         EventKind::System,
         Level::Info,
         &format!(
-            "run started ({}, attempt {}, v{})",
+            "{} ({}, attempt {}, v{})",
+            if opts.dry_run {
+                "dry run started: HTTP calls and webhooks are not sent"
+            } else {
+                "run started"
+            },
             opts.trigger.as_str(),
             opts.attempt,
             automation.version
@@ -281,10 +294,25 @@ pub async fn execute(
                 },
                 None => None,
             };
+            let url = ctx.redact(&hook.webhook);
+            if opts.dry_run {
+                ctx.record(
+                    EventKind::System,
+                    Level::Info,
+                    &format!(
+                        "dry run: would send {} webhook to {url}{}",
+                        event.as_str(),
+                        if key.is_some() { " (signed)" } else { "" }
+                    ),
+                    None,
+                    Some(ctx.redact_json(body.clone())),
+                )
+                .await;
+                continue;
+            }
             let started = std::time::Instant::now();
             let result =
                 crate::webhook::deliver(&client, &hook.webhook, &body, key.as_deref()).await;
-            let url = ctx.redact(&hook.webhook);
             let (level, message) = match result {
                 Ok(status) => (
                     Level::Info,
@@ -310,7 +338,11 @@ pub async fn execute(
         }
     }
 
-    // Keep the automation's last-run fields current.
+    // Keep the automation's last-run fields current (a dry run does not
+    // count: it must not change what the next real run's webhooks see).
+    if opts.dry_run {
+        return Ok(run);
+    }
     if let Some(mut record) = store.get_automation(&automation.id).await? {
         record.last_run_at = Some(now);
         record.last_end_at = Some(end);
