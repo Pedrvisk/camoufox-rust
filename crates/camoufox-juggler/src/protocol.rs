@@ -50,6 +50,22 @@ pub fn response_error(response: &Value) -> Option<String> {
     })
 }
 
+/// Splits a response error into its message and optional `data`.
+pub fn response_error_parts(response: &Value) -> Option<(String, Option<String>)> {
+    response.get("error").map(|error| {
+        let message = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown error")
+            .to_string();
+        let data = error
+            .get("data")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        (message, data)
+    })
+}
+
 /// Extracts the result payload of a response (defaults to null).
 pub fn response_result(response: &Value) -> Value {
     response.get("result").cloned().unwrap_or(Value::Null)

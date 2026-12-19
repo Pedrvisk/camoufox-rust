@@ -117,8 +117,12 @@ impl Connection {
         }
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(response)) => {
-                if let Some(error) = protocol::response_error(&response) {
-                    Err(JugglerError::Protocol(format!("{method}: {error}")))
+                if let Some((message, data)) = protocol::response_error_parts(&response) {
+                    Err(JugglerError::Command {
+                        method: method.to_string(),
+                        message,
+                        data,
+                    })
                 } else {
                     Ok(protocol::response_result(&response))
                 }
@@ -126,7 +130,7 @@ impl Connection {
             Ok(Err(_)) => Err(JugglerError::Disconnected),
             Err(_) => {
                 self.inner.pending.lock().unwrap().remove(&id);
-                Err(JugglerError::Timeout(format!("{method} ({timeout:?})")))
+                Err(JugglerError::timeout(method, timeout))
             }
         }
     }

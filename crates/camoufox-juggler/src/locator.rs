@@ -354,14 +354,16 @@ impl Locator {
                 return Ok(probe);
             }
             if tokio::time::Instant::now() + POLL_INTERVAL > deadline {
-                return Err(JugglerError::Timeout(format!(
-                    "locator '{}' (index {}): waiting for {} ({}) after {:?}",
-                    self.selector,
-                    self.index,
-                    wanted(),
-                    probe.blocker(),
-                    self.timeout
-                )));
+                return Err(JugglerError::timeout(
+                    format!(
+                        "locator '{}' (index {}): waiting for {} ({})",
+                        self.selector,
+                        self.index,
+                        wanted(),
+                        probe.blocker(),
+                    ),
+                    self.timeout,
+                ));
             }
             tokio::time::sleep(POLL_INTERVAL).await;
         }

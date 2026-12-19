@@ -114,11 +114,7 @@ pub(crate) fn decode_node_description(result: &Value) -> NodeDescription {
 /// (`returnByValue: false`).
 pub(crate) fn object_id_of(result: &Value) -> Result<Option<String>> {
     if let Some(details) = result.get("exceptionDetails") {
-        let text = details
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or("exception");
-        return Err(JugglerError::Protocol(format!("evaluation failed: {text}")));
+        return Err(JugglerError::from_exception(details));
     }
     Ok(result
         .pointer("/result/objectId")

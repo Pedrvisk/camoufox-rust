@@ -438,7 +438,8 @@ impl JugglerBrowser {
 
         // Wait for the attachedToTarget event carrying our target's session
         // (it may arrive before or after the newPage response).
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
+        let deadline = tokio::time::Instant::now() + ATTACH_TIMEOUT;
         let event = loop {
             let arrived = self.attachments.arrived.notified();
             tokio::pin!(arrived);
@@ -450,9 +451,10 @@ impl JugglerBrowser {
                 return Err(JugglerError::Disconnected);
             }
             if tokio::time::timeout_at(deadline, arrived).await.is_err() {
-                return Err(JugglerError::Timeout(format!(
-                    "waiting for attachedToTarget of target {target_id}"
-                )));
+                return Err(JugglerError::timeout(
+                    format!("waiting for attachedToTarget of target {target_id}"),
+                    ATTACH_TIMEOUT,
+                ));
             }
         };
         let session_id = event

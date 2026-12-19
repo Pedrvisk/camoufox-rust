@@ -845,8 +845,10 @@ Items marked ✅ are done.
   media).
 - **Typed protocol:** serde structs for params and results instead of
   `serde_json::Value`.
-- **Errors:** variants carrying data (method, code, timeout) instead of
-  `String`.
+- ✅ **Errors:** `JugglerError::Command { method, message, data }`,
+  `Evaluation { message, value }` and `Timeout { operation, after }` plus
+  `is_timeout()`, `is_stale_context()` and `method()` helpers, instead of
+  formatted strings.
 - **Logging:** `tracing` with per-browser and per-page spans.
 - ✅ **Unix pipe:** `tokio::net::unix::pipe` instead of `tokio::fs::File`
   (no blocking-pool threads), and a `\0` scan that reads each byte once and

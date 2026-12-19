@@ -501,8 +501,9 @@ pub async fn wait_ready(
             )));
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err(JugglerError::Timeout(
-                "waiting for 'Juggler listening to the pipe'".into(),
+            return Err(JugglerError::timeout(
+                "waiting for 'Juggler listening to the pipe'",
+                timeout,
             ));
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;

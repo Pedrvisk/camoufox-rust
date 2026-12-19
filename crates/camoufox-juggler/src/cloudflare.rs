@@ -344,10 +344,7 @@ pub async fn solve(page: &JugglerPage, options: &CloudflareOptions) -> Result<Cl
 
 /// Errors meaning "the page navigated under the probe", safe to retry.
 fn is_stale_context(error: &JugglerError) -> bool {
-    matches!(&error, JugglerError::Protocol(message)
-        if message.contains("destroyed")
-            || message.contains("not found")
-            || message.contains("execution context"))
+    error.is_stale_context()
 }
 
 /// Viewport-coordinate center of the Turnstile checkbox inside the

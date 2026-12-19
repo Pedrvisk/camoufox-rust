@@ -480,13 +480,13 @@ impl JugglerPage {
             }
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
-                return Err(JugglerError::Timeout(what.to_string()));
+                return Err(JugglerError::timeout(what, timeout));
             }
             if tokio::time::timeout(remaining, notified).await.is_err() {
                 if predicate() {
                     return Ok(());
                 }
-                return Err(JugglerError::Timeout(what.to_string()));
+                return Err(JugglerError::timeout(what, timeout));
             }
         }
     }
@@ -741,12 +741,7 @@ impl JugglerPage {
             .await;
         let result = match result {
             Ok(result) => result,
-            Err(error)
-                if matches!(&error, JugglerError::Protocol(message)
-                    if message.contains("execution context")
-                        || message.contains("destroyed")
-                        || message.contains("not found")) =>
-            {
+            Err(error) if error.is_stale_context() => {
                 // Stale context (a navigation raced the evaluate): drop it
                 // from the state, pump events and retry once against
                 // whichever context comes next.
@@ -777,14 +772,7 @@ impl JugglerPage {
         };
 
         if let Some(details) = result.get("exceptionDetails") {
-            let text = details
-                .get("text")
-                .and_then(Value::as_str)
-                .unwrap_or("exception");
-            let value = details.get("value").cloned().unwrap_or(Value::Null);
-            return Err(JugglerError::Protocol(format!(
-                "evaluation failed: {text} {value}"
-            )));
+            return Err(JugglerError::from_exception(details));
         }
         let remote = result
             .get("result")
@@ -1432,11 +1420,7 @@ impl JugglerPage {
             )
             .await?;
         if let Some(details) = result.get("exceptionDetails") {
-            let text = details
-                .get("text")
-                .and_then(Value::as_str)
-                .unwrap_or("exception");
-            return Err(JugglerError::Protocol(format!("evaluation failed: {text}")));
+            return Err(JugglerError::from_exception(details));
         }
         Ok(result)
     }
