@@ -3,6 +3,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+
 use camoufox_automation::model::{RunFilter, RunStatus, Trigger};
 use camoufox_automation::scheduler::{serve, SchedulerOptions};
 use camoufox_automation::secrets::SecretBox;
@@ -34,7 +37,9 @@ async fn runs_on_interval_retries_and_watches_dir() {
     .await
     .unwrap();
     // Added through the watch directory; always fails, one retry.
-    let at = (chrono::Utc::now() + chrono::Duration::seconds(1)).format("%Y-%m-%dT%H:%M:%S");
+    let at = (Timestamp::now() + SignedDuration::from_secs(1))
+        .to_zoned_datetime(TimeZone::UTC)
+        .strftime("%Y-%m-%dT%H:%M:%S");
     std::fs::write(
         dir.path().join("flaky.rhai"),
         format!(

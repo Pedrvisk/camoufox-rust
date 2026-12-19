@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use camoufox_automation::{os_service, AddOutcome, AutomationService};
 use camoufox_core::error::{CamoufoxError, Result};
-use chrono::{DateTime, Local, Utc};
 use clap::{Args, Subcommand};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 #[derive(Args)]
 pub struct AutoArgs {
@@ -353,7 +354,10 @@ pub async fn run(args: AutoArgs) -> Result<()> {
                 concurrency,
                 watch_dir: watch,
                 notice: Some(std::sync::Arc::new(|line: &str| {
-                    println!("{} {line}", Local::now().format("%Y-%m-%d %H:%M:%S"));
+                    println!(
+                        "{} {line}",
+                        ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S")
+                    );
                 })),
                 ..Default::default()
             };
@@ -549,7 +553,9 @@ fn print_event(e: &camoufox_automation::model::RunEvent) {
         (_, EventKind::Log) => "-",
         (_, EventKind::System) => "*",
     };
-    let time = e.at.with_timezone(&Local).format("%H:%M:%S");
+    let time =
+        e.at.to_zoned_datetime(TimeZone::system())
+            .strftime("%H:%M:%S");
     let took = e
         .duration_ms
         .map(|d| format!(" ({d} ms)"))
@@ -587,8 +593,8 @@ fn print_run_summary(run: &camoufox_automation::model::Run) {
     }
 }
 
-fn fmt_secs(d: chrono::Duration) -> String {
-    format!("{:.1}s", d.num_milliseconds() as f64 / 1000.0)
+fn fmt_secs(d: SignedDuration) -> String {
+    format!("{:.1}s", d.as_secs_f64())
 }
 
 fn first_line(s: &str) -> String {
@@ -601,7 +607,7 @@ fn first_line(s: &str) -> String {
 }
 
 fn print_next(schedule: &camoufox_automation::schedule::Schedule, n: usize) {
-    let next = schedule.upcoming(Utc::now(), n);
+    let next = schedule.upcoming(Timestamp::now(), n);
     if next.is_empty() {
         println!("{}: no upcoming runs", schedule.describe());
     }
@@ -619,13 +625,13 @@ fn read_script(path: &Path) -> Result<String> {
         .map_err(|e| CamoufoxError::Automation(format!("{}: {e}", path.display())))
 }
 
-fn local(t: DateTime<Utc>) -> String {
-    t.with_timezone(&Local)
-        .format("%Y-%m-%d %H:%M:%S")
+fn local(t: Timestamp) -> String {
+    t.to_zoned_datetime(TimeZone::system())
+        .strftime("%Y-%m-%d %H:%M:%S")
         .to_string()
 }
 
-fn when(t: Option<DateTime<Utc>>) -> String {
+fn when(t: Option<Timestamp>) -> String {
     t.map(local).unwrap_or_else(|| "-".into())
 }
 

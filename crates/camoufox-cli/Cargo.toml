@@ -20,7 +20,7 @@ default = ["mysql", "s3"]
 mysql = ["camoufox-store/mysql"]
 s3 = ["camoufox-store/s3"]
 # `camoufox auto …`: scheduled Rhai automations (off by default).
-automation = ["dep:camoufox-automation", "dep:chrono"]
+automation = ["dep:camoufox-automation", "dep:jiff"]
 # The same, plus the MySQL / MariaDB automation store (`--store mysql://…`).
 automation-mysql = ["automation", "camoufox-automation/mysql"]
 
@@ -36,7 +36,7 @@ camoufox.workspace = true
 camoufox-store.workspace = true
 camoufox-juggler.workspace = true
 camoufox-automation = { workspace = true, optional = true }
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"], optional = true }
+jiff = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["signal"] }
 serde_json.workspace = true
 clap.workspace = true

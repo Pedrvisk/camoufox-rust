@@ -105,7 +105,7 @@ pub fn payload(
             "scheduled_for": run.scheduled_for,
             "started_at": run.started_at,
             "finished_at": run.finished_at,
-            "duration_ms": run.duration().map(|d| d.num_milliseconds()),
+            "duration_ms": run.duration().map(|d| d.as_millis() as i64),
             "error": run.error,
             "failed_step": failed_step,
             "outputs": run.outputs,

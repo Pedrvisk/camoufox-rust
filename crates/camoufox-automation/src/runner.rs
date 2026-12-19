@@ -6,7 +6,7 @@ use std::sync::Arc;
 use camoufox::builder::{HeadlessMode, LaunchOptions, ProxyConfig};
 use camoufox_core::error::Result;
 use camoufox_core::os::SupportedOs;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::config::AutomationConfig;
 use crate::model::{new_run_id, AutomationRecord, EventKind, Level, Run, RunStatus, Trigger};
@@ -33,7 +33,7 @@ pub struct RunOptions {
     /// 1 for the first attempt.
     pub attempt: u32,
     /// Slot it was scheduled for.
-    pub scheduled_for: Option<DateTime<Utc>>,
+    pub scheduled_for: Option<Timestamp>,
     /// Force a visible (`Some(false)`) or headless browser.
     pub headless: Option<bool>,
     /// Extra / replaced `vars`.
@@ -111,7 +111,7 @@ pub async fn execute(
     automation: &AutomationRecord,
     opts: RunOptions,
 ) -> Result<Run> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut run = Run {
         id: new_run_id(&automation.id, now),
         automation_id: automation.id.clone(),
@@ -216,10 +216,10 @@ pub async fn execute(
         }
     };
 
-    let end = Utc::now();
+    let end = Timestamp::now();
     run.finished_at = Some(end);
     run.outputs = ctx.outputs();
-    let secs = (end - now).num_milliseconds() as f64 / 1000.0;
+    let secs = (end - now).as_secs_f64();
     match outcome {
         Ok(result) => {
             run.status = RunStatus::Succeeded;

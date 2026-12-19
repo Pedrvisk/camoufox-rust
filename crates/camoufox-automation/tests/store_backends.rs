@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use jiff::Timestamp;
+
 use camoufox_automation::model::{RunFilter, RunStatus};
 use camoufox_automation::runner::RunOptions;
 use camoufox_automation::secrets::SecretBox;
@@ -87,13 +89,7 @@ async fn exercise(store: Arc<dyn AutomationStore>) {
     stuck.id = format!("{}-stuck", last.id);
     stuck.status = RunStatus::Running;
     store.save_run(&stuck).await.unwrap();
-    assert!(
-        store
-            .interrupt_unfinished(chrono::Utc::now())
-            .await
-            .unwrap()
-            >= 1
-    );
+    assert!(store.interrupt_unfinished(Timestamp::now()).await.unwrap() >= 1);
     assert_eq!(
         store.get_run(&stuck.id).await.unwrap().unwrap().status,
         RunStatus::Interrupted

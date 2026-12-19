@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use camoufox_core::error::{CamoufoxError, Result};
-use chrono::Utc;
+use jiff::Timestamp;
 
 use crate::config::{parse_config, validate_id};
 use crate::model::{AutomationRecord, Retention, Run, RunEvent, RunFilter};
@@ -110,7 +110,7 @@ impl AutomationService {
                 CamoufoxError::Automation("config() has no id and none was given".into())
             })?;
         validate_id(&id)?;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let schedule = config.schedule()?;
         let existing = self.store.get_automation(&id).await?;
         let (record, outcome) = match existing {
@@ -201,7 +201,7 @@ impl AutomationService {
             Some(id) => vec![self.get(id).await?],
             None => self.list().await?,
         };
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         let (mut runs, mut files) = (0, 0);
         for a in automations {
             let pruned = self
@@ -229,7 +229,7 @@ impl AutomationService {
             record.next_run_at = record
                 .config
                 .schedule()?
-                .next_after(Utc::now(), record.last_end_at);
+                .next_after(Timestamp::now(), record.last_end_at);
         }
         self.store.save_automation(&record).await?;
         Ok(record)
@@ -270,7 +270,7 @@ impl AutomationService {
     }
 
     /// Secret names and when they were set (never the values).
-    pub async fn list_secrets(&self) -> Result<Vec<(String, chrono::DateTime<Utc>)>> {
+    pub async fn list_secrets(&self) -> Result<Vec<(String, Timestamp)>> {
         self.store.list_secrets().await
     }
 

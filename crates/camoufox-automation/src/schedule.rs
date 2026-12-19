@@ -5,8 +5,9 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use camoufox_core::error::{CamoufoxError, Result};
-use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use jiff::civil::DateTime;
+use jiff::tz::{AmbiguousOffset, TimeZone};
+use jiff::Timestamp;
 
 use crate::config::AutomationConfig;
 use crate::duration::parse_duration;
@@ -21,25 +22,25 @@ pub enum Schedule {
         /// The parsed expression.
         cron: Box<croner::Cron>,
         /// Time zone the expression is read in.
-        tz: Tz,
+        tz: TimeZone,
     },
     /// Fixed delay after the previous run ends (or after the automation
     /// was added, for the first run).
     Every(Duration),
     /// One run at this instant.
-    Once(DateTime<Utc>),
+    Once(Timestamp),
 }
 
 impl Schedule {
     /// Builds the schedule from `schedule` / `every` / `once` (at most one).
     pub fn from_config(config: &AutomationConfig) -> Result<Self> {
         let tz = match &config.timezone {
-            Some(name) => Tz::from_str(name).map_err(|_| {
+            Some(name) => TimeZone::get(name).map_err(|_| {
                 invalid(&format!(
                     "timezone: unknown time zone '{name}' (use an IANA name such as America/Sao_Paulo)"
                 ))
             })?,
-            None => Tz::UTC,
+            None => TimeZone::UTC,
         };
         let set = [&config.schedule, &config.every, &config.once]
             .iter()
@@ -65,31 +66,34 @@ impl Schedule {
         }
         if let Some(once) = &config.once {
             let naive = parse_local(once)?;
-            let at = tz
-                .from_local_datetime(&naive)
-                .earliest()
-                .ok_or_else(|| invalid(&format!("once: '{once}' does not exist in {tz}")))?;
-            return Ok(Schedule::Once(at.with_timezone(&Utc)));
+            let ambiguous = tz.to_ambiguous_timestamp(naive);
+            if matches!(ambiguous.offset(), AmbiguousOffset::Gap { .. }) {
+                return Err(invalid(&format!(
+                    "once: '{once}' does not exist in {}",
+                    tz_name(&tz)
+                )));
+            }
+            // A wall clock time that happens twice runs at the first one.
+            let at = ambiguous
+                .earlier()
+                .map_err(|e| invalid(&format!("once: '{once}': {e}")))?;
+            return Ok(Schedule::Once(at));
         }
         Ok(Schedule::Manual)
     }
 
     /// The first slot strictly after `after`. `last_end` is when the
     /// previous run ended (used by [`Schedule::Every`]).
-    pub fn next_after(
-        &self,
-        after: DateTime<Utc>,
-        last_end: Option<DateTime<Utc>>,
-    ) -> Option<DateTime<Utc>> {
+    pub fn next_after(&self, after: Timestamp, last_end: Option<Timestamp>) -> Option<Timestamp> {
         match self {
             Schedule::Manual => None,
             Schedule::Cron { cron, tz } => cron
-                .find_next_occurrence(&after.with_timezone(tz), false)
+                .find_next_occurrence(&after.to_zoned_datetime(tz.clone()), false)
                 .ok()
-                .map(|t| t.with_timezone(&Utc)),
+                .map(|t| t.timestamp()),
             Schedule::Every(d) => {
                 let base = last_end.unwrap_or(after);
-                let next = base + chrono::Duration::from_std(*d).ok()?;
+                let next = base.checked_add(*d).ok()?;
                 Some(next.max(after))
             }
             Schedule::Once(at) => (*at > after).then_some(*at),
@@ -97,7 +101,7 @@ impl Schedule {
     }
 
     /// Up to `n` upcoming slots after `after` (for previews).
-    pub fn upcoming(&self, after: DateTime<Utc>, n: usize) -> Vec<DateTime<Utc>> {
+    pub fn upcoming(&self, after: Timestamp, n: usize) -> Vec<Timestamp> {
         let mut out = Vec::new();
         let mut cursor = after;
         let mut last_end = None;
@@ -113,12 +117,7 @@ impl Schedule {
     }
 
     /// Slots in `(from, to]` (missed runs), capped at `limit`.
-    pub fn slots_between(
-        &self,
-        from: DateTime<Utc>,
-        to: DateTime<Utc>,
-        limit: usize,
-    ) -> Vec<DateTime<Utc>> {
+    pub fn slots_between(&self, from: Timestamp, to: Timestamp, limit: usize) -> Vec<Timestamp> {
         match self {
             Schedule::Cron { .. } | Schedule::Once(_) => {
                 let mut out = Vec::new();
@@ -136,14 +135,10 @@ impl Schedule {
             }
             // Intervals count from the end of the last run: at most one
             // run is ever "missed".
-            Schedule::Every(d) => {
-                let due = from + chrono::Duration::from_std(*d).unwrap_or_default();
-                if due <= to && limit > 0 {
-                    vec![due]
-                } else {
-                    Vec::new()
-                }
-            }
+            Schedule::Every(d) => match from.checked_add(*d) {
+                Ok(due) if due <= to && limit > 0 => vec![due],
+                _ => Vec::new(),
+            },
             Schedule::Manual => Vec::new(),
         }
     }
@@ -152,21 +147,26 @@ impl Schedule {
     pub fn describe(&self) -> String {
         match self {
             Schedule::Manual => "manual".into(),
-            Schedule::Cron { cron, tz } => format!("cron {} ({tz})", cron.as_str()),
+            Schedule::Cron { cron, tz } => format!("cron {} ({})", cron.as_str(), tz_name(tz)),
             Schedule::Every(d) => format!("every {}", crate::duration::format_duration(*d)),
-            Schedule::Once(at) => format!("once at {}", at.to_rfc3339()),
+            Schedule::Once(at) => format!("once at {at}"),
         }
     }
 }
 
-fn parse_local(text: &str) -> Result<NaiveDateTime> {
+/// IANA name of a time zone, for messages.
+fn tz_name(tz: &TimeZone) -> &str {
+    tz.iana_name().unwrap_or("UTC")
+}
+
+fn parse_local(text: &str) -> Result<DateTime> {
     for fmt in [
         "%Y-%m-%dT%H:%M:%S",
         "%Y-%m-%dT%H:%M",
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%d %H:%M",
     ] {
-        if let Ok(t) = NaiveDateTime::parse_from_str(text, fmt) {
+        if let Ok(t) = DateTime::strptime(fmt, text) {
             return Ok(t);
         }
     }
@@ -189,8 +189,8 @@ mod tests {
         c
     }
 
-    fn utc(s: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    fn utc(s: &str) -> Timestamp {
+        s.parse().unwrap()
     }
 
     #[test]
@@ -249,6 +249,36 @@ mod tests {
     }
 
     #[test]
+    fn once_in_dst_gap_fails_and_fold_takes_first() {
+        let gap = Schedule::from_config(&config(|c| {
+            c.once = Some("2027-03-28T02:30".into());
+            c.timezone = Some("Europe/Berlin".into());
+        }));
+        let err = gap.unwrap_err().to_string();
+        assert!(err.contains("does not exist in Europe/Berlin"), "{err}");
+        let fold = Schedule::from_config(&config(|c| {
+            c.once = Some("2026-10-25T02:30".into());
+            c.timezone = Some("Europe/Berlin".into());
+        }))
+        .unwrap();
+        // First 02:30 is still summer time (UTC+2).
+        assert_eq!(
+            fold.next_after(utc("2026-10-01T00:00:00Z"), None),
+            Some(utc("2026-10-25T00:30:00Z"))
+        );
+    }
+
+    #[test]
+    fn describe_names_the_time_zone() {
+        let s = Schedule::from_config(&config(|c| {
+            c.schedule = Some("0 9 * * *".into());
+            c.timezone = Some("america/sao_paulo".into());
+        }))
+        .unwrap();
+        assert_eq!(s.describe(), "cron 0 9 * * * (America/Sao_Paulo)");
+    }
+
+    #[test]
     fn once_in_time_zone() {
         let s = Schedule::from_config(&config(|c| {
             c.once = Some("2027-01-10T09:00".into());
@@ -294,12 +324,10 @@ mod five_field_check {
             ..Default::default()
         };
         let s = c.schedule().unwrap();
-        let t = chrono::DateTime::parse_from_rfc3339("2026-12-19T00:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let t: jiff::Timestamp = "2026-12-19T00:00:00Z".parse().unwrap();
         assert_eq!(
-            s.next_after(t, None).unwrap().to_rfc3339(),
-            "2026-12-19T09:30:00+00:00"
+            s.next_after(t, None).unwrap().to_string(),
+            "2026-12-19T09:30:00Z"
         );
     }
 }

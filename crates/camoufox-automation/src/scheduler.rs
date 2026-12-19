@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use camoufox_core::error::{CamoufoxError, Result};
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use rand::Rng;
 
 use crate::config::{AutomationConfig, MissedPolicy, OverlapPolicy};
@@ -61,12 +61,12 @@ impl Default for SchedulerOptions {
 pub fn plan_missed(
     config: &AutomationConfig,
     schedule: &Schedule,
-    missed_from: DateTime<Utc>,
-    last_end: Option<DateTime<Utc>>,
-    now: DateTime<Utc>,
-) -> (Vec<DateTime<Utc>>, Option<DateTime<Utc>>) {
+    missed_from: Timestamp,
+    last_end: Option<Timestamp>,
+    now: Timestamp,
+) -> (Vec<Timestamp>, Option<Timestamp>) {
     // Every slot in [missed_from, now].
-    let just_before = missed_from - chrono::Duration::milliseconds(1);
+    let just_before = missed_from - SignedDuration::from_millis(1);
     let next = schedule.next_after(now, last_end);
     let catch_up = match config.missed {
         MissedPolicy::Skip => Vec::new(),
@@ -74,7 +74,8 @@ pub fn plan_missed(
             let slots = schedule.slots_between(just_before, now, 100_000);
             match slots.last() {
                 Some(last)
-                    if (now - *last).to_std().unwrap_or_default() <= config.missed_max_age() =>
+                    if Duration::try_from(now - *last).unwrap_or_default()
+                        <= config.missed_max_age() =>
                 {
                     vec![*last]
                 }
@@ -104,26 +105,26 @@ pub fn retry_delay(config: &AutomationConfig, attempt: u32) -> Duration {
 fn next_with_jitter(
     schedule: &Schedule,
     config: &AutomationConfig,
-    after: DateTime<Utc>,
-    last_end: Option<DateTime<Utc>>,
-) -> Option<DateTime<Utc>> {
+    after: Timestamp,
+    last_end: Option<Timestamp>,
+) -> Option<Timestamp> {
     let next = schedule.next_after(after, last_end)?;
     let jitter = config.jitter();
     if jitter.is_zero() {
         return Some(next);
     }
     let ms = rand::thread_rng().gen_range(0..=jitter.as_millis() as i64);
-    Some(next + chrono::Duration::milliseconds(ms))
+    Some(next + SignedDuration::from_millis(ms))
 }
 
 /// Retries waiting for their time.
-type RetryQueue = Arc<Mutex<Vec<(DateTime<Utc>, Job)>>>;
+type RetryQueue = Arc<Mutex<Vec<(Timestamp, Job)>>>;
 
 struct Job {
     id: String,
     trigger: Trigger,
     attempt: u32,
-    slot: Option<DateTime<Utc>>,
+    slot: Option<Timestamp>,
 }
 
 #[derive(Default)]
@@ -180,7 +181,7 @@ pub async fn serve(
         seen_files: HashMap::new(),
     };
 
-    let interrupted = d.svc.store.interrupt_unfinished(Utc::now()).await?;
+    let interrupted = d.svc.store.interrupt_unfinished(Timestamp::now()).await?;
     if interrupted > 0 {
         d.notice(&format!(
             "{interrupted} run(s) left unfinished by the last daemon marked interrupted"
@@ -213,7 +214,7 @@ pub async fn serve(
         d.sync_watch_dir().await;
         let wake = d.dispatch_due().await?;
         let sleep_for = wake
-            .map(|t| (t - Utc::now()).to_std().unwrap_or_default())
+            .map(|t| Duration::try_from(t - Timestamp::now()).unwrap_or_default())
             .unwrap_or(d.opts.poll_interval)
             .min(d.opts.poll_interval);
         tokio::select! {
@@ -278,7 +279,7 @@ impl Daemon {
 
     /// Applies each automation's missed-run policy at startup.
     async fn handle_missed(&mut self) -> Result<()> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         for mut a in self.svc.list().await? {
             let Some(missed_from) = a.next_run_at.filter(|t| *t <= now && a.enabled) else {
                 continue;
@@ -312,11 +313,11 @@ impl Daemon {
     }
 
     /// Starts every due run; returns the earliest future wake-up.
-    async fn dispatch_due(&mut self) -> Result<Option<DateTime<Utc>>> {
-        let now = Utc::now();
-        let mut earliest: Option<DateTime<Utc>> = None;
-        let mut consider = |t: DateTime<Utc>| {
-            earliest = Some(earliest.map_or(t, |e: DateTime<Utc>| e.min(t)));
+    async fn dispatch_due(&mut self) -> Result<Option<Timestamp>> {
+        let now = Timestamp::now();
+        let mut earliest: Option<Timestamp> = None;
+        let mut consider = |t: Timestamp| {
+            earliest = Some(earliest.map_or(t, |e: Timestamp| e.min(t)));
         };
 
         // Retries first.
@@ -450,7 +451,7 @@ impl Daemon {
                     id: record.id.clone(),
                     trigger: Trigger::Schedule,
                     attempt: 1,
-                    slot: Some(Utc::now()),
+                    slot: Some(Timestamp::now()),
                 };
             }
         });
@@ -469,7 +470,7 @@ async fn after_run(
         Ok(run) => {
             let took = run
                 .duration()
-                .map(|d| format!(" in {:.1}s", d.num_milliseconds() as f64 / 1000.0))
+                .map(|d| format!(" in {:.1}s", d.as_secs_f64()))
                 .unwrap_or_default();
             let err = run
                 .error
@@ -489,7 +490,7 @@ async fn after_run(
             if retryable && job.attempt <= a.config.retries {
                 let attempt = job.attempt + 1;
                 let delay = retry_delay(&a.config, attempt);
-                let at = Utc::now() + chrono::Duration::from_std(delay).unwrap_or_default();
+                let at = Timestamp::now() + SignedDuration::try_from(delay).unwrap_or_default();
                 notice(
                     notice_fn,
                     &format!(
@@ -518,8 +519,12 @@ async fn after_run(
     if let Ok(mut current) = svc.get(&a.id).await {
         if let Ok(schedule @ Schedule::Every(_)) = current.config.schedule() {
             if current.next_run_at.is_none() {
-                current.next_run_at =
-                    next_with_jitter(&schedule, &current.config, Utc::now(), current.last_end_at);
+                current.next_run_at = next_with_jitter(
+                    &schedule,
+                    &current.config,
+                    Timestamp::now(),
+                    current.last_end_at,
+                );
                 let _ = svc.store.save_automation(&current).await;
             }
         }
@@ -589,8 +594,8 @@ fn process_alive(_pid: u32) -> bool {
 mod tests {
     use super::*;
 
-    fn utc(s: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    fn utc(s: &str) -> Timestamp {
+        s.parse().unwrap()
     }
 
     fn hourly(missed: MissedPolicy) -> (AutomationConfig, Schedule) {

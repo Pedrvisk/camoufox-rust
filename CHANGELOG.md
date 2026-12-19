@@ -157,6 +157,12 @@ workspace.
 
 ### Changed
 
+- `camoufox-automation` and the CLI use `jiff` instead of the unmaintained
+  `chrono` / `chrono-tz` (RUSTSEC-2026-0543, RUSTSEC-2026-0555). Model
+  timestamps are `jiff::Timestamp` and `Run::duration()` returns
+  `jiff::SignedDuration`. Stored rows keep the same text format, so
+  existing SQLite and MySQL stores work unchanged; the time zone database
+  is bundled, so `timezone` works on systems without tzdata.
 - README: the Roadmap is gone; a Features section near the top lists only
   what is new since 0.9.1 (the crate READMEs document the whole API).
 - Docs split per crate: every crate has its own `README.md` (also its

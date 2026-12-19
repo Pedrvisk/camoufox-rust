@@ -1,7 +1,7 @@
 //! Records kept in the automation store: automations, runs and the
 //! events and artifacts of each run.
 
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::config::AutomationConfig;
@@ -24,15 +24,15 @@ pub struct AutomationRecord {
     /// Bumped each time the script changes.
     pub version: u32,
     /// When it was first added.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the script last changed.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
     /// Next scheduled start (`None` = manual or nothing left).
-    pub next_run_at: Option<DateTime<Utc>>,
+    pub next_run_at: Option<Timestamp>,
     /// Start of the last run.
-    pub last_run_at: Option<DateTime<Utc>>,
+    pub last_run_at: Option<Timestamp>,
     /// End of the last run (interval schedules count from it).
-    pub last_end_at: Option<DateTime<Utc>>,
+    pub last_end_at: Option<Timestamp>,
     /// Status of the last finished run.
     pub last_status: Option<RunStatus>,
 }
@@ -159,13 +159,13 @@ pub struct Run {
     /// 1 for the first attempt, 2+ for retries.
     pub attempt: u32,
     /// Slot it was scheduled for.
-    pub scheduled_for: Option<DateTime<Utc>>,
+    pub scheduled_for: Option<Timestamp>,
     /// When it was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the script started.
-    pub started_at: Option<DateTime<Utc>>,
+    pub started_at: Option<Timestamp>,
     /// When it ended.
-    pub finished_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<Timestamp>,
     /// Persona it browsed as.
     pub persona_id: Option<String>,
     /// Error message (secrets masked).
@@ -180,9 +180,9 @@ pub struct Run {
 
 impl Run {
     /// Run time, when it has started.
-    pub fn duration(&self) -> Option<chrono::Duration> {
+    pub fn duration(&self) -> Option<SignedDuration> {
         let start = self.started_at?;
-        let end = self.finished_at.unwrap_or_else(Utc::now);
+        let end = self.finished_at.unwrap_or_else(Timestamp::now);
         Some(end - start)
     }
 }
@@ -261,7 +261,7 @@ pub struct RunEvent {
     /// Position in the run (1, 2, 3…).
     pub seq: u32,
     /// When it happened.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// What it is.
     pub kind: EventKind,
     /// Severity.
@@ -290,7 +290,7 @@ pub struct Artifact {
     /// Size in bytes.
     pub bytes: u64,
     /// When it was saved.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// Filter for [`crate::store::AutomationStore::list_runs`].
@@ -347,11 +347,11 @@ impl Retention {
 }
 
 /// New run id: `<automation>-<yyyymmddHHMMSS>-<4 hex>`.
-pub fn new_run_id(automation_id: &str, now: DateTime<Utc>) -> String {
+pub fn new_run_id(automation_id: &str, now: Timestamp) -> String {
     use rand::Rng;
     let suffix: u16 = rand::thread_rng().gen();
     format!(
         "{automation_id}-{}-{suffix:04x}",
-        now.format("%Y%m%d%H%M%S")
+        now.strftime("%Y%m%d%H%M%S")
     )
 }

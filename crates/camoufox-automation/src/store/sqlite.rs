@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use camoufox_core::error::{CamoufoxError, Result};
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{status_str, AutomationStore};
@@ -140,14 +140,14 @@ fn json_err(e: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::ToSqlConversionFailure(Box::new(e))
 }
 
-fn ts(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+/// Stored as RFC 3339 UTC with milliseconds (`2026-12-19T09:00:00.000Z`):
+/// fixed width, so the text sorts and compares like the instant.
+fn ts(t: Timestamp) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
-fn parse_ts(s: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(s)
-        .map(|t| t.with_timezone(&Utc))
-        .unwrap_or_default()
+fn parse_ts(s: &str) -> Timestamp {
+    s.parse().unwrap_or_default()
 }
 
 fn from_json<T: serde::de::DeserializeOwned>(s: &str) -> rusqlite::Result<T> {
@@ -279,7 +279,7 @@ impl AutomationStore for SqliteAutomationStore {
         .await
     }
 
-    async fn interrupt_unfinished(&self, now: DateTime<Utc>) -> Result<usize> {
+    async fn interrupt_unfinished(&self, now: Timestamp) -> Result<usize> {
         self.with_conn("interrupt runs", move |conn| {
             let tx = conn.transaction()?;
             let runs: Vec<String> = {
@@ -421,7 +421,11 @@ impl AutomationStore for SqliteAutomationStore {
     }
 
     async fn put_secret(&self, name: &str, ciphertext: &str) -> Result<()> {
-        let (name, value, now) = (name.to_string(), ciphertext.to_string(), ts(Utc::now()));
+        let (name, value, now) = (
+            name.to_string(),
+            ciphertext.to_string(),
+            ts(Timestamp::now()),
+        );
         self.with_conn("put secret", move |conn| {
             conn.execute(
                 "INSERT INTO secrets (name, value, updated_at) VALUES (?1, ?2, ?3) \
@@ -444,7 +448,7 @@ impl AutomationStore for SqliteAutomationStore {
         .await
     }
 
-    async fn list_secrets(&self) -> Result<Vec<(String, DateTime<Utc>)>> {
+    async fn list_secrets(&self) -> Result<Vec<(String, Timestamp)>> {
         self.with_conn("list secrets", |conn| {
             let mut stmt = conn.prepare("SELECT name, updated_at FROM secrets ORDER BY name")?;
             let rows = stmt.query_map([], |r| {
@@ -468,11 +472,12 @@ impl AutomationStore for SqliteAutomationStore {
         &self,
         automation_id: &str,
         retention: Retention,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Pruned> {
         let aid = automation_id.to_string();
-        let ok_cutoff = ts(now - chrono::Duration::days(retention.keep_days as i64));
-        let failed_cutoff = ts(now - chrono::Duration::days(retention.keep_failed_days as i64));
+        let ok_cutoff = ts(now - SignedDuration::from_hours(24 * (retention.keep_days as i64)));
+        let failed_cutoff =
+            ts(now - SignedDuration::from_hours(24 * (retention.keep_failed_days as i64)));
         let keep = retention.keep_runs as i64;
         self.with_conn("prune runs", move |conn| {
             let tx = conn.transaction()?;
@@ -533,8 +538,21 @@ mod tests {
     use crate::config::AutomationConfig;
     use crate::model::Trigger;
 
+    #[test]
+    fn timestamps_keep_the_stored_text_format() {
+        // Same text the chrono-based store wrote, so old rows still compare.
+        let t: Timestamp = "2026-12-19T09:05:03.12Z".parse().unwrap();
+        assert_eq!(ts(t), "2026-12-19T09:05:03.120Z");
+        let whole: Timestamp = "2026-12-19T09:05:03Z".parse().unwrap();
+        assert_eq!(ts(whole), "2026-12-19T09:05:03.000Z");
+        let sub_ms: Timestamp = "2026-12-19T09:05:03.123999Z".parse().unwrap();
+        assert_eq!(ts(sub_ms), "2026-12-19T09:05:03.123Z");
+        assert_eq!(parse_ts("2026-12-19T09:05:03.120Z"), t);
+        assert_eq!(parse_ts("2026-12-19T09:05:03.120+00:00"), t);
+    }
+
     fn automation(id: &str) -> AutomationRecord {
-        let now = Utc::now();
+        let now = Timestamp::now();
         AutomationRecord {
             id: id.into(),
             script: "config(#{});".into(),
@@ -551,7 +569,7 @@ mod tests {
         }
     }
 
-    fn run(id: &str, aid: &str, status: RunStatus, created: DateTime<Utc>) -> Run {
+    fn run(id: &str, aid: &str, status: RunStatus, created: Timestamp) -> Run {
         Run {
             id: id.into(),
             automation_id: aid.into(),
@@ -589,13 +607,13 @@ mod tests {
     #[tokio::test]
     async fn runs_events_and_interrupts() {
         let store = SqliteAutomationStore::open_in_memory().unwrap();
-        let now = Utc::now();
+        let now = Timestamp::now();
         store
             .save_run(&run(
                 "r1",
                 "a",
                 RunStatus::Succeeded,
-                now - chrono::Duration::seconds(5),
+                now - SignedDuration::from_secs(5),
             ))
             .await
             .unwrap();
@@ -661,7 +679,7 @@ mod tests {
     #[tokio::test]
     async fn prune_keeps_pinned_recent_and_limit() {
         let store = SqliteAutomationStore::open_in_memory().unwrap();
-        let now = Utc::now();
+        let now = Timestamp::now();
         // 5 recent successes, 1 old success, 1 old failure (within 90 days),
         // 1 very old pinned run.
         for i in 0..5 {
@@ -670,7 +688,7 @@ mod tests {
                     &format!("ok{i}"),
                     "a",
                     RunStatus::Succeeded,
-                    now - chrono::Duration::minutes(i),
+                    now - SignedDuration::from_mins(i),
                 ))
                 .await
                 .unwrap();
@@ -680,7 +698,7 @@ mod tests {
                 "old-ok",
                 "a",
                 RunStatus::Succeeded,
-                now - chrono::Duration::days(40),
+                now - SignedDuration::from_hours(24 * (40)),
             ))
             .await
             .unwrap();
@@ -689,7 +707,7 @@ mod tests {
                 "old-fail",
                 "a",
                 RunStatus::Failed,
-                now - chrono::Duration::days(40),
+                now - SignedDuration::from_hours(24 * (40)),
             ))
             .await
             .unwrap();
@@ -697,7 +715,7 @@ mod tests {
             "pinned",
             "a",
             RunStatus::Succeeded,
-            now - chrono::Duration::days(400),
+            now - SignedDuration::from_hours(24 * (400)),
         );
         pinned.pinned = true;
         store.save_run(&pinned).await.unwrap();

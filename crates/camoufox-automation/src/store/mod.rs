@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 use camoufox_core::error::{CamoufoxError, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::model::{
     Artifact, AutomationRecord, Pruned, Retention, Run, RunEvent, RunFilter, RunStatus,
@@ -81,7 +81,7 @@ pub trait AutomationStore: Send + Sync {
     async fn list_runs(&self, filter: &RunFilter) -> Result<Vec<Run>>;
     /// Marks runs left `queued`/`running` by a dead process as
     /// `interrupted`; returns how many.
-    async fn interrupt_unfinished(&self, now: DateTime<Utc>) -> Result<usize>;
+    async fn interrupt_unfinished(&self, now: Timestamp) -> Result<usize>;
 
     /// Appends an event to a run's timeline.
     async fn add_event(&self, run_id: &str, event: &RunEvent) -> Result<()>;
@@ -108,7 +108,7 @@ pub trait AutomationStore: Send + Sync {
     /// Loads an encrypted secret.
     async fn get_secret(&self, name: &str) -> Result<Option<String>>;
     /// Secret names with when they were last set.
-    async fn list_secrets(&self) -> Result<Vec<(String, DateTime<Utc>)>>;
+    async fn list_secrets(&self) -> Result<Vec<(String, Timestamp)>>;
     /// Deletes a secret; returns whether it existed.
     async fn delete_secret(&self, name: &str) -> Result<bool>;
 
@@ -119,7 +119,7 @@ pub trait AutomationStore: Send + Sync {
         &self,
         automation_id: &str,
         retention: Retention,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Pruned>;
 }
 

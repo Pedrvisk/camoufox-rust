@@ -6,7 +6,7 @@
 
 use async_trait::async_trait;
 use camoufox_core::error::{CamoufoxError, Result};
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
 use sqlx::Row;
 
@@ -100,14 +100,14 @@ fn err(context: &str, e: impl std::fmt::Display) -> CamoufoxError {
     CamoufoxError::Storage(format!("automation store (mysql): {context}: {e}"))
 }
 
-fn ts(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+/// Stored as RFC 3339 UTC with milliseconds (`2026-12-19T09:00:00.000Z`):
+/// fixed width, so the text sorts and compares like the instant.
+fn ts(t: Timestamp) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
-fn parse_ts(s: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(s)
-        .map(|t| t.with_timezone(&Utc))
-        .unwrap_or_default()
+fn parse_ts(s: &str) -> Timestamp {
+    s.parse().unwrap_or_default()
 }
 
 fn from_json<T: serde::de::DeserializeOwned>(s: &str) -> Result<T> {
@@ -260,7 +260,7 @@ impl AutomationStore for MysqlAutomationStore {
         rows.iter().map(|d| from_json(d)).collect()
     }
 
-    async fn interrupt_unfinished(&self, now: DateTime<Utc>) -> Result<usize> {
+    async fn interrupt_unfinished(&self, now: Timestamp) -> Result<usize> {
         let rows: Vec<String> =
             sqlx::query_scalar("SELECT data FROM runs WHERE status IN ('queued', 'running')")
                 .fetch_all(&self.pool)
@@ -407,7 +407,7 @@ impl AutomationStore for MysqlAutomationStore {
         )
         .bind(name)
         .bind(ciphertext)
-        .bind(ts(Utc::now()))
+        .bind(ts(Timestamp::now()))
         .execute(&self.pool)
         .await
         .map_err(|e| err("put secret", e))?;
@@ -422,7 +422,7 @@ impl AutomationStore for MysqlAutomationStore {
             .map_err(|e| err("get secret", e))
     }
 
-    async fn list_secrets(&self) -> Result<Vec<(String, DateTime<Utc>)>> {
+    async fn list_secrets(&self) -> Result<Vec<(String, Timestamp)>> {
         let rows = sqlx::query("SELECT name, updated_at FROM secrets ORDER BY name")
             .fetch_all(&self.pool)
             .await
@@ -450,11 +450,12 @@ impl AutomationStore for MysqlAutomationStore {
         &self,
         automation_id: &str,
         retention: Retention,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Pruned> {
         // MySQL has no LIMIT inside IN (subquery): pick the runs here.
-        let ok_cutoff = ts(now - chrono::Duration::days(retention.keep_days as i64));
-        let failed_cutoff = ts(now - chrono::Duration::days(retention.keep_failed_days as i64));
+        let ok_cutoff = ts(now - SignedDuration::from_hours(24 * (retention.keep_days as i64)));
+        let failed_cutoff =
+            ts(now - SignedDuration::from_hours(24 * (retention.keep_failed_days as i64)));
         let rows = sqlx::query(
             "SELECT id, status, created_at, pinned FROM runs WHERE automation_id = ? \
              ORDER BY created_at DESC, id DESC",

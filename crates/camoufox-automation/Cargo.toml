@@ -35,9 +35,8 @@ rand.workspace = true
 dirs.workspace = true
 rusqlite = { workspace = true, optional = true }
 rhai = { version = "1.27", features = ["sync", "serde"] }
-croner = "5.1"
-chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
-chrono-tz = "0.10"
+croner = { version = "5.1", default-features = false, features = ["std", "jiff"] }
+jiff.workspace = true
 chacha20poly1305 = "0.10"
 base64 = "0.22"
 hmac = "0.12"

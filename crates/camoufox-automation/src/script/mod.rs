@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use jiff::Timestamp;
 use rhai::{Dynamic, Engine, EvalAltResult, Map, Scope, INT};
 use tokio::runtime::Handle;
 
@@ -130,7 +130,7 @@ impl ScriptContext {
     ) -> RunEvent {
         RunEvent {
             seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1,
-            at: Utc::now(),
+            at: Timestamp::now(),
             kind,
             level,
             message: self.redact(message),
@@ -184,7 +184,7 @@ impl ScriptContext {
             name: name.into(),
             path: path.display().to_string(),
             bytes,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         };
         if let Err(e) = self.handle.block_on(self.store.add_artifact(&artifact)) {
             tracing::warn!("could not save artifact record: {e}");
@@ -432,9 +432,9 @@ fn register_globals(engine: &mut Engine, ctx: &Arc<ScriptContext>) {
         },
     );
     engine.register_fn("now", || {
-        Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
     });
-    engine.register_fn("now_ms", || Utc::now().timestamp_millis());
+    engine.register_fn("now_ms", || Timestamp::now().as_millisecond());
     let c = ctx.clone();
     engine.register_fn("run_id", move || c.run_id.clone());
 }
