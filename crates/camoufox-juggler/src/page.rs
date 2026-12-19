@@ -170,6 +170,8 @@ pub struct JugglerPage {
     /// Owning browser context id.
     pub browser_context_id: Option<String>,
     state: Arc<PageState>,
+    /// `page` tracing span (child of the browser's span).
+    span: tracing::Span,
 }
 
 impl JugglerPage {
@@ -182,20 +184,30 @@ impl JugglerPage {
         events: UnboundedReceiver<crate::protocol::Event>,
     ) -> Arc<Self> {
         let state = Arc::new(PageState::default());
+        let span = tracing::info_span!("page", target = %target_id);
         let page = Arc::new(Self {
             connection,
             session_id,
             target_id,
             browser_context_id,
             state: state.clone(),
+            span: span.clone(),
         });
         // Background event task: applies every event to the page state as
         // it arrives (so network/console/screencast/dialog subscribers get
         // events even when no page method is running) and wakes waiters.
         // It holds the page weakly, so dropping the last handle ends it.
         let weak = Arc::downgrade(&page);
-        tokio::spawn(run_event_loop(weak, state, events));
+        tokio::spawn(tracing::Instrument::instrument(
+            run_event_loop(weak, state, events),
+            span,
+        ));
         page
+    }
+
+    /// The `page` tracing span (target id), a child of the browser's span.
+    pub fn span(&self) -> &tracing::Span {
+        &self.span
     }
 
     /// The page's current main-frame URL.
@@ -505,6 +517,7 @@ impl JugglerPage {
     }
 
     /// [`JugglerPage::goto`] with a custom navigation timeout.
+    #[tracing::instrument(level = "debug", parent = &self.span, skip(self))]
     pub async fn goto_with_timeout(&self, url: &str, timeout: Duration) -> Result<String> {
         self.wait_until(
             || self.main_frame_id().is_some(),
@@ -584,6 +597,7 @@ impl JugglerPage {
     /// proceeds as soon as the DOM is arriving (e.g. wait for a selector
     /// next). Cuts the "full load" latency of heavy pages (trackers,
     /// assets) from the critical path.
+    #[tracing::instrument(level = "debug", parent = &self.span, skip(self))]
     pub async fn navigate(&self, url: &str) -> Result<String> {
         self.wait_until(
             || self.main_frame_id().is_some(),
@@ -723,6 +737,7 @@ impl JugglerPage {
     }
 
     /// Evaluates by value in `frame` (the main frame when `None`).
+    #[tracing::instrument(level = "trace", parent = &self.span, skip(self, expression))]
     pub(crate) async fn evaluate_in(
         &self,
         frame: Option<&str>,
@@ -886,6 +901,7 @@ impl JugglerPage {
     }
 
     /// Reloads the page.
+    #[tracing::instrument(level = "debug", parent = &self.span, skip(self))]
     pub async fn reload(&self) -> Result<()> {
         self.connection
             .send_command(
@@ -899,6 +915,7 @@ impl JugglerPage {
     }
 
     /// Closes the page.
+    #[tracing::instrument(level = "debug", parent = &self.span, skip(self))]
     pub async fn close(&self) -> Result<()> {
         let _ = self
             .connection

@@ -439,10 +439,12 @@ impl StorageProvider for FileStore {
                     if let Ok(record) = serde_json::from_slice::<PersonaRecord>(&bytes) {
                         summaries.push(PersonaSummary::from(&record));
                     } else {
-                        log::warn!("skipping unparseable persona file {}", path.display());
+                        tracing::warn!("skipping unparseable persona file {}", path.display());
                     }
                 }
-                Err(e) => log::warn!("skipping unreadable persona file {}: {e}", path.display()),
+                Err(e) => {
+                    tracing::warn!("skipping unreadable persona file {}: {e}", path.display())
+                }
             }
         }
         Ok(summaries)

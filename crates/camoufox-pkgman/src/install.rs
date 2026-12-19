@@ -57,7 +57,7 @@ pub async fn webdl(
                         "Failed to download from {url} (status {status})"
                     )));
                 }
-                log::warn!("download retrying ({attempts}/{retries})...: status {status}");
+                tracing::warn!("download retrying ({attempts}/{retries})...: status {status}");
             }
             Err(e) => {
                 if attempts >= retries {
@@ -65,7 +65,7 @@ pub async fn webdl(
                         "Failed to download from {url}: {e}"
                     )));
                 }
-                log::warn!("download retrying ({attempts}/{retries})...: {e}");
+                tracing::warn!("download retrying ({attempts}/{retries})...: {e}");
             }
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -244,7 +244,7 @@ impl CamoufoxFetcher {
         }
 
         swap_into_place(&new_dir, &install_dir, staging.path())?;
-        log::info!("Camoufox successfully installed.");
+        tracing::info!("Camoufox successfully installed.");
         Ok(())
     }
 }
@@ -280,7 +280,7 @@ pub(crate) fn swap_into_place(new_dir: &Path, install_dir: &Path, scratch: &Path
                 let target = install_dir.join(name.as_ref());
                 if is_preserved_entry(&name) && !target.exists() {
                     if let Err(e) = std::fs::rename(entry.path(), &target) {
-                        log::warn!("could not carry over {name}: {e}");
+                        tracing::warn!("could not carry over {name}: {e}");
                     }
                 }
             }

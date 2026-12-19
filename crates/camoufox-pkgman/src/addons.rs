@@ -78,7 +78,7 @@ pub async fn maybe_download_addons(
     addons_list: &mut Vec<String>,
 ) -> Result<()> {
     if camoufox_core::env_utils::skip_browser_download() {
-        log::info!("Skipping addon download due to PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD set!");
+        tracing::info!("Skipping addon download due to PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD set!");
         return Ok(());
     }
 
@@ -96,7 +96,7 @@ pub async fn maybe_download_addons(
                 addons_list.push(addon_path.to_string_lossy().into_owned());
             }
             Err(e) => {
-                log::error!("Failed to download and extract {}: {e}", addon.dir_name());
+                tracing::error!("Failed to download and extract {}: {e}", addon.dir_name());
                 let _ = std::fs::remove_dir_all(&addon_path);
             }
         }

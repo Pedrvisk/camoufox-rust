@@ -293,14 +293,14 @@ pub async fn solve(page: &JugglerPage, options: &CloudflareOptions) -> Result<Cl
     let Some(kind) = classify(&probe) else {
         return Ok(CloudflareOutcome::NoChallenge);
     };
-    log::info!("cloudflare {} challenge detected", kind.label());
+    tracing::info!("cloudflare {} challenge detected", kind.label());
 
     let deadline = tokio::time::Instant::now() + options.timeout;
     let mut rng = rand::thread_rng();
     let mut clicks = 0u32;
     loop {
         if cleared(&probe, kind) {
-            log::info!("cloudflare {} challenge cleared", kind.label());
+            tracing::info!("cloudflare {} challenge cleared", kind.label());
             return Ok(CloudflareOutcome::Cleared {
                 kind,
                 clicked: clicks > 0,
@@ -314,7 +314,7 @@ pub async fn solve(page: &JugglerPage, options: &CloudflareOptions) -> Result<Cl
             match checkbox_target(page, options).await {
                 Ok(Some(target)) => {
                     clicks += 1;
-                    log::debug!("clicking turnstile checkbox (attempt {clicks})");
+                    tracing::debug!("clicking turnstile checkbox (attempt {clicks})");
                     humanized_click(page, target, &options.humanize, &mut rng).await?;
                 }
                 Ok(None) => {}
@@ -324,7 +324,7 @@ pub async fn solve(page: &JugglerPage, options: &CloudflareOptions) -> Result<Cl
         }
 
         if tokio::time::Instant::now() >= deadline {
-            log::warn!(
+            tracing::warn!(
                 "cloudflare {} challenge not cleared within {:?}",
                 kind.label(),
                 options.timeout

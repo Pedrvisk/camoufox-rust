@@ -116,7 +116,7 @@ impl GitHubDownloader {
                             self.api_url()
                         )));
                     }
-                    log::warn!("retrying ({attempts}/{retries})...: {e}");
+                    tracing::warn!("retrying ({attempts}/{retries})...: {e}");
                 }
             }
             tokio::time::sleep(Duration::from_secs(5)).await;

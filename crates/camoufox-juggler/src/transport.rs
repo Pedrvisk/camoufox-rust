@@ -520,7 +520,7 @@ async fn drain_stdout<R: tokio::io::AsyncRead + Unpin>(
         if line.contains(JUGGLER_READY_LINE) {
             ready.store(true, std::sync::atomic::Ordering::Release);
         } else if !line.trim().is_empty() {
-            log::debug!("[camoufox] {line}");
+            tracing::debug!("[camoufox] {line}");
         }
     }
 }
@@ -530,7 +530,7 @@ async fn drain_stderr<R: tokio::io::AsyncRead + Unpin>(stderr: R) {
     let mut lines = tokio::io::BufReader::new(stderr).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         if !line.trim().is_empty() {
-            log::debug!("[camoufox:err] {line}");
+            tracing::debug!("[camoufox:err] {line}");
         }
     }
 }

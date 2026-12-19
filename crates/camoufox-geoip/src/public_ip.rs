@@ -74,7 +74,7 @@ pub async fn public_ip(proxy: Option<&str>) -> Result<String> {
             Ok(response) => errors.push(format!("{url}: status {}", response.status())),
             Err(e) => {
                 if std::env::var("CAMOUFOX_DEBUG").is_ok() {
-                    log::warn!("Failed to fetch public proxy IP from {url}, retrying with another URL...: {e}");
+                    tracing::warn!("Failed to fetch public proxy IP from {url}, retrying with another URL...: {e}");
                 }
                 errors.push(format!("{url}: {e}"));
             }

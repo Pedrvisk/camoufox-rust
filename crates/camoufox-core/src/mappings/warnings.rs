@@ -74,9 +74,9 @@ pub fn warn_leak(key: &str, i_know_what_im_doing: Option<bool>) {
         return;
     };
     if i_know_what_im_doing.is_some() {
-        log::warn!("{text}\nIf this is intentional, pass `i_know_what_im_doing=true`.");
+        tracing::warn!("{text}\nIf this is intentional, pass `i_know_what_im_doing=true`.");
     } else {
-        log::warn!("{text}");
+        tracing::warn!("{text}");
     }
 }
 

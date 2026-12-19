@@ -60,7 +60,9 @@ fn clear_reader_cache() {
 /// completes, so a failed download never leaves a truncated database behind.
 pub async fn download_mmdb() -> Result<()> {
     if camoufox_core::env_utils::skip_browser_download() {
-        log::info!("Skipping GeoIP database download due to PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD set!");
+        tracing::info!(
+            "Skipping GeoIP database download due to PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD set!"
+        );
         return Ok(());
     }
 
@@ -119,13 +121,13 @@ pub async fn download_mmdb() -> Result<()> {
 pub fn remove_mmdb() {
     let path = mmdb_path();
     if !path.exists() {
-        log::info!("GeoIP database not found.");
+        tracing::info!("GeoIP database not found.");
         return;
     }
     clear_reader_cache();
     match std::fs::remove_file(&path) {
-        Ok(()) => log::info!("GeoIP database removed."),
-        Err(e) => log::warn!("Failed to remove GeoIP database: {e}"),
+        Ok(()) => tracing::info!("GeoIP database removed."),
+        Err(e) => tracing::warn!("Failed to remove GeoIP database: {e}"),
     }
 }
 

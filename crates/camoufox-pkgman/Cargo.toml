@@ -27,5 +27,5 @@ indicatif.workspace = true
 zip.workspace = true
 walkdir.workspace = true
 dirs.workspace = true
-log.workspace = true
+tracing.workspace = true
 futures-util.workspace = true

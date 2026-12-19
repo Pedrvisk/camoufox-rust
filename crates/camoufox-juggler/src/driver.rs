@@ -25,6 +25,17 @@ const READY_TIMEOUT: Duration = Duration::from_secs(60);
 /// included — Juggler answers the auth prompts natively, so no
 /// proxy-auth extension is needed on this path).
 pub async fn launch_with_juggler(options: &LaunchOptions) -> Result<JugglerBrowser> {
+    // Everything the browser does (reader task, event pumps, pages) logs
+    // under this span; `pid` and `version` are filled in once known.
+    let span = tracing::info_span!(
+        "browser",
+        pid = tracing::field::Empty,
+        version = tracing::field::Empty
+    );
+    tracing::Instrument::instrument(launch_inner(options), span).await
+}
+
+async fn launch_inner(options: &LaunchOptions) -> Result<JugglerBrowser> {
     // HeadlessMode::Virtual → headful + Xvfb (Linux only).
     let (options, virtual_display) = camoufox::launch::resolve_headless(options).await?;
     let headless = options.headless == HeadlessMode::On;
@@ -45,6 +56,9 @@ pub async fn launch_with_juggler(options: &LaunchOptions) -> Result<JugglerBrows
     // From here on, any early return drops `child`, which kills the browser
     // (kill-on-drop), so a failed launch never leaves an orphaned process.
     let mut child = transport.child;
+    if let Some(pid) = child.id() {
+        tracing::Span::current().record("pid", pid);
+    }
     let connection = Arc::new(Connection::new(transport.write, transport.read));
     wait_ready(&mut child, &ready, READY_TIMEOUT).await?;
 
@@ -85,7 +99,8 @@ pub async fn launch_with_juggler(options: &LaunchOptions) -> Result<JugglerBrows
     }
 
     let (version, user_agent) = browser.info().await?;
-    log::info!("juggler: connected (version {version}, userAgent {user_agent})");
+    tracing::Span::current().record("version", version.as_str());
+    tracing::info!(%user_agent, "juggler: connected");
 
     Ok(browser)
 }

@@ -105,7 +105,7 @@ impl ProfileDir {
         if let Some(temp) = self.temp.take() {
             let path = temp.path().to_path_buf();
             if let Err(e) = temp.close() {
-                log::debug!("could not remove profile {}: {e}", path.display());
+                tracing::debug!("could not remove profile {}: {e}", path.display());
             }
         }
     }

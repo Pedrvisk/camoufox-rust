@@ -19,7 +19,7 @@ thiserror.workspace = true
 rand.workspace = true
 quick-xml.workspace = true
 veilus-fingerprint.workspace = true
-log.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

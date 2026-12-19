@@ -1,7 +1,9 @@
 //! Browser session: enable, contexts, pages, proxy, cookies, shutdown.
 
 use std::sync::Arc;
+
 use std::time::Duration;
+use tracing::Instrument;
 
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -95,6 +97,8 @@ pub struct JugglerBrowser {
     download_broadcast: DownloadSubscribers,
     /// The profile directory; a temporary one is removed after shutdown.
     profile: camoufox::launch::ProfileDir,
+    /// `browser` span created by the driver.
+    span: tracing::Span,
 }
 
 impl JugglerBrowser {
@@ -118,38 +122,50 @@ impl JugglerBrowser {
         // Root-event pump: hands attachedToTarget to `new_page` (our pages)
         // or to `popup_events` subscribers (pages with an opener), and fans
         // download events out to `download_events` subscribers.
-        tokio::spawn(async move {
-            while let Some(event) = root_events.recv().await {
-                match event.method.as_str() {
-                    "Browser.attachedToTarget" => {
-                        let Some(target_id) = event
-                            .params
-                            .pointer("/targetInfo/targetId")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                        else {
-                            continue;
-                        };
-                        if is_popup(&event) {
-                            dispatch_popup(&pump_connection, &pump_popups, target_id, &event);
-                        } else {
-                            pump_attachments.push(target_id, event);
+        tokio::spawn(
+            async move {
+                while let Some(event) = root_events.recv().await {
+                    match event.method.as_str() {
+                        "Browser.attachedToTarget" => {
+                            let Some(target_id) = event
+                                .params
+                                .pointer("/targetInfo/targetId")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                            else {
+                                continue;
+                            };
+                            if is_popup(&event) {
+                                dispatch_popup(&pump_connection, &pump_popups, target_id, &event);
+                            } else {
+                                pump_attachments.push(target_id, event);
+                            }
                         }
-                    }
-                    "Browser.downloadCreated" => {
-                        if let Some(created) = download::decode_download_created(&event.params) {
-                            broadcast_download(&pump_broadcast, DownloadEvent::Created(created));
+                        "Browser.downloadCreated" => {
+                            if let Some(created) = download::decode_download_created(&event.params)
+                            {
+                                broadcast_download(
+                                    &pump_broadcast,
+                                    DownloadEvent::Created(created),
+                                );
+                            }
                         }
-                    }
-                    "Browser.downloadFinished" => {
-                        if let Some(finished) = download::decode_download_finished(&event.params) {
-                            broadcast_download(&pump_broadcast, DownloadEvent::Finished(finished));
+                        "Browser.downloadFinished" => {
+                            if let Some(finished) =
+                                download::decode_download_finished(&event.params)
+                            {
+                                broadcast_download(
+                                    &pump_broadcast,
+                                    DownloadEvent::Finished(finished),
+                                );
+                            }
                         }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
-        });
+            .in_current_span(),
+        );
         Self {
             child,
             prepared,
@@ -161,7 +177,14 @@ impl JugglerBrowser {
             persistent,
             download_broadcast,
             profile,
+            span: tracing::Span::current(),
         }
+    }
+
+    /// The `browser` tracing span (pid, version) that this browser's pages
+    /// and background tasks log under.
+    pub fn span(&self) -> &tracing::Span {
+        &self.span
     }
 
     /// The browser's profile directory.
@@ -397,6 +420,7 @@ impl JugglerBrowser {
     /// context, so its cookies/local storage land in the profile directory
     /// and survive restarts. Otherwise a disposable context
     /// (`removeOnDetach`) wraps the page.
+    #[tracing::instrument(level = "debug", parent = &self.span, skip(self))]
     pub async fn new_page(&self) -> Result<Arc<JugglerPage>> {
         let browser_context_id = if self.persistent {
             // Default context: omit browserContextId entirely.
@@ -465,16 +489,20 @@ impl JugglerBrowser {
             .ok_or_else(|| JugglerError::Protocol("attachedToTarget without sessionId".into()))?;
 
         let page_events = self.connection.subscribe(&session_id);
-        Ok(JugglerPage::new(
-            self.connection.clone(),
-            session_id,
-            target_id,
-            browser_context_id,
-            page_events,
-        ))
+        // The page span is a child of the browser span.
+        Ok(self.span.in_scope(|| {
+            JugglerPage::new(
+                self.connection.clone(),
+                session_id,
+                target_id,
+                browser_context_id,
+                page_events,
+            )
+        }))
     }
 
     /// Gracefully closes the browser and reaps the process.
+    #[tracing::instrument(level = "debug", parent = &self.span, skip(self))]
     pub async fn close(&mut self) -> Result<()> {
         if self.closing.swap(true, std::sync::atomic::Ordering::AcqRel) {
             return Ok(());

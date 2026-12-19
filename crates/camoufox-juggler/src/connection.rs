@@ -56,9 +56,11 @@ impl Connection {
             closed: AtomicBool::new(false),
         });
         let reader_inner = inner.clone();
-        tokio::spawn(async move {
+        // The reader task logs under the span that created the connection
+        // (the driver's `browser` span).
+        tokio::spawn(tracing::Instrument::in_current_span(async move {
             read_loop(read, reader_inner).await;
-        });
+        }));
         Self { inner }
     }
 
@@ -110,6 +112,7 @@ impl Connection {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = oneshot::channel();
         self.inner.pending.lock().unwrap().insert(id, tx);
+        tracing::trace!(id, method, session = session_id.unwrap_or(""), "command");
         let message = protocol::request_frame(id, session_id, method, params);
         if let Err(e) = write_frame(&self.inner, &message).await {
             self.inner.pending.lock().unwrap().remove(&id);
@@ -130,6 +133,7 @@ impl Connection {
             Ok(Err(_)) => Err(JugglerError::Disconnected),
             Err(_) => {
                 self.inner.pending.lock().unwrap().remove(&id);
+                tracing::debug!(id, method, ?timeout, "command timed out");
                 Err(JugglerError::timeout(method, timeout))
             }
         }
@@ -230,15 +234,15 @@ where
                         MAX_FRAME_BYTES,
                         |frame| match serde_json::from_slice::<Value>(frame) {
                             Ok(message) => dispatch(inner.clone(), message),
-                            Err(e) => log::warn!("juggler: unparseable frame: {e}"),
+                            Err(e) => tracing::warn!("juggler: unparseable frame: {e}"),
                         },
                     );
                 if !within_limit {
-                    log::error!("juggler: oversized frame without NUL, dropping");
+                    tracing::error!("juggler: oversized frame without NUL, dropping");
                 }
             }
             Err(e) => {
-                log::debug!("juggler: pipe read error: {e}");
+                tracing::debug!("juggler: pipe read error: {e}");
                 break;
             }
         }
@@ -265,7 +269,7 @@ fn dispatch(inner: Arc<ConnectionInner>, message: Value) {
             }
             return;
         }
-        log::warn!("juggler: malformed message without id/method");
+        tracing::warn!("juggler: malformed message without id/method");
         return;
     }
 
@@ -298,7 +302,7 @@ fn dispatch(inner: Arc<ConnectionInner>, message: Value) {
         None => {
             let mut backlog = inner.backlog.lock().unwrap();
             if backlog.len() >= BACKLOG_CAP {
-                log::warn!("juggler: event backlog full, dropping oldest events");
+                tracing::warn!("juggler: event backlog full, dropping oldest events");
                 backlog.pop_front();
             }
             backlog.push_back(event);

@@ -16,7 +16,7 @@ categories = ["os::linux-apis"]
 camoufox-core.workspace = true
 tokio.workspace = true
 nix.workspace = true
-log.workspace = true
+tracing.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tokio = { workspace = true, features = ["io-util", "process", "time", "macros", "rt"] }

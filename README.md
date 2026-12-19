@@ -616,6 +616,7 @@ Firefox ignores credentials in `--proxy-server`. Two native paths make
 - `CAMOUFOX_PERSONA_STORE` — default persona store spec
 - `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD` — skip downloads (CI with pre-provisioned binaries)
 - `CAMOUFOX_DEBUG` — verbose public-IP resolution failures
+- `RUST_LOG` — log filter for the CLI (e.g. `RUST_LOG=camoufox_juggler=debug`, or `trace` to see every protocol command)
 - `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION` — S3 store credentials
 
 No authentication is needed for browser downloads: release discovery and
@@ -849,7 +850,10 @@ Items marked ✅ are done.
   `Evaluation { message, value }` and `Timeout { operation, after }` plus
   `is_timeout()`, `is_stale_context()` and `method()` helpers, instead of
   formatted strings.
-- **Logging:** `tracing` with per-browser and per-page spans.
+- ✅ **Logging:** the workspace logs through `tracing`. Juggler output is
+  nested in `browser{pid, version}` and `page{target}` spans, commands are
+  `trace` events, and the CLI uses `tracing-subscriber` with `RUST_LOG`.
+  Without a subscriber, events still reach `log` (env_logger and friends).
 - ✅ **Unix pipe:** `tokio::net::unix::pipe` instead of `tokio::fs::File`
   (no blocking-pool threads), and a `\0` scan that reads each byte once and
   drains consumed frames in one go. The frame cap went from 8 MiB to
