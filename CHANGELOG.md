@@ -1,0 +1,77 @@
+# Changelog
+
+All notable changes to camoufox-rust. Versions apply to every crate in the
+workspace.
+
+## [0.10.0] - Unreleased
+
+This release follows the December 2026 code review and works through the
+whole improvement plan in the README. It contains breaking API changes
+(see "Breaking changes").
+
+### Fixed
+
+- Proxy-auth extension parsed its config twice and never answered the
+  challenge; the proxy bypass list was ignored.
+- Extra HTTP headers were sent as `[name, value]` pairs instead of
+  `{name, value}` objects.
+- S3 store URLs had a double slash and no query separator; listing now
+  paginates and unescapes keys.
+- The orchestrator's rotation record could be picked as a persona,
+  `concurrency` was ignored, and launch arguments were passed twice.
+- Temporary profiles leaked and browsers were orphaned on failed
+  launches; events could be lost between page commands; user.js values
+  were not escaped.
+- Detached iframes left stale execution contexts behind.
+
+### Added
+
+- `page.locator(css)` and `page.wait_for_selector` with auto-waiting
+  actions.
+- Frame API: `page.frames()`, `frame_for_element`, `wait_for_frame` and
+  `Frame` handles with frame-scoped locators.
+- `ProxyConfig::parse` (one parser for every proxy spelling) and
+  `LaunchOptions::builder()`.
+- Popups via `browser.popup_events()`.
+- `PagePool` for reusing pages, also as `session.page_pool(..)`.
+- Health checks (`browser.health_check`, `page.health_check`) and
+  `session.ensure_healthy` / `session.restart`.
+- Per-persona metrics (`session.record`, `orchestrator.metrics()`).
+- Typed protocol layer: `protocol::commands` with `Connection::call` and
+  `protocol::events` with `Event::decode`.
+- Runnable examples in `crates/camoufox-juggler/examples`.
+- Release workflow for CLI binaries (Linux x86_64/arm64, macOS
+  arm64/x86_64, Windows) and a manual crates.io publish workflow.
+
+### Changed
+
+- Atomic browser install with streamed downloads; the GeoIP reader is
+  cached; SQLite runs off the async runtime; SOCKS proxies work for GeoIP.
+- Proxy credentials live in the launch profile with owner-only
+  permissions.
+- Unix pipes are reactor-driven (`tokio::net::unix::pipe`); frames up to
+  256 MiB are accepted.
+- Logging uses `tracing` with `browser` and `page` spans.
+- `page.rs` is split into `page/` modules.
+- MSRV is Rust 1.89; dependencies upgraded; `cargo audit` runs in CI.
+
+### Breaking changes
+
+- `JugglerError` variants: `Command { method, message, data }`,
+  `Evaluation { message, value }` and `Timeout { operation, after }`
+  replace string payloads, and the enum is `#[non_exhaustive]`.
+- `Connection::new` takes any `AsyncRead`/`AsyncWrite`;
+  `PipeTransport` fields use `PipeReader`/`PipeWriter`.
+- The untyped helpers in `protocol` (`navigate`, `evaluate`,
+  `proxy_options`, `http_headers`, …) are replaced by
+  `protocol::commands`.
+- `ProxyConfig` moved to `camoufox::proxy` (still re-exported from
+  `camoufox::builder`); `proxyauth::provision` takes the profile
+  directory.
+- `log` is replaced by `tracing` (events still reach `log` when no
+  subscriber is installed).
+- `camoufox-store` enables only `sqlite` by default.
+
+## [0.9.1] and earlier
+
+See the git history.

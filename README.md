@@ -81,7 +81,7 @@ The CLI ships every backend. As a library, `camoufox-store` enables only
 `sqlite` by default; opt into the others with its features:
 
 ```toml
-camoufox-store = { version = "0.9", features = ["mysql", "s3"] }
+camoufox-store = { version = "0.10", features = ["mysql", "s3"] }
 ```
 
 ## Examples
@@ -661,6 +661,15 @@ Firefox ignores credentials in `--proxy-server`. Two native paths make
 No authentication is needed for browser downloads: release discovery and
 downloads hit the public GitHub API (60 requests/hour per IP unauthenticated).
 
+## Releasing
+
+1. Update `CHANGELOG.md` and the workspace version in `Cargo.toml`.
+2. Tag and push: `git tag v0.10.0 && git push origin v0.10.0`. The
+   Release workflow builds the CLI archives and creates the GitHub
+   Release.
+3. Run the "Publish to crates.io" workflow, first as a dry run, then with
+   "dry_run" unchecked (needs the `CARGO_REGISTRY_TOKEN` secret).
+
 ## Build & test
 
 ```bash
@@ -919,4 +928,10 @@ Items marked ✅ are done.
   them (plus restarts and last use) into the store, and
   `orchestrator.metrics()` returns `PersonaMetrics` with `block_rate()`,
   `challenge_rate()` and `challenge_pass_rate()`.
-- Release CLI binaries (Linux, macOS, Windows) and publish to crates.io.
+- ✅ **Releases:** pushing a `v*` tag runs `release.yml`, which builds the
+  CLI for Linux (x86_64, arm64), macOS (arm64, x86_64) and Windows and
+  attaches the archives and checksums to a GitHub Release with notes from
+  `CHANGELOG.md`. `publish.yml` (manual, dry run by default) runs
+  `cargo publish --workspace`; a real publish needs the
+  `CARGO_REGISTRY_TOKEN` secret. The workspace is at 0.10.0 and
+  `cargo publish --workspace --dry-run` passes.
