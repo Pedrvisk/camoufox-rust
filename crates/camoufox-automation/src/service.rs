@@ -8,7 +8,7 @@ use camoufox_core::error::{CamoufoxError, Result};
 use chrono::Utc;
 
 use crate::config::{parse_config, validate_id};
-use crate::model::{AutomationRecord, Run, RunEvent, RunFilter};
+use crate::model::{AutomationRecord, Retention, Run, RunEvent, RunFilter};
 use crate::runner::{juggler_factory, DriverFactory, RunOptions};
 use crate::secrets::SecretBox;
 use crate::store::{self, AutomationStore};
@@ -191,6 +191,34 @@ impl AutomationService {
             let _ = std::fs::remove_dir(store::artifacts_dir().join(&run.id));
         }
         self.store.delete_automation(id).await
+    }
+
+    /// Deletes old runs (and their files) of one automation, or of all,
+    /// following each automation's `keep_*` settings. Returns how many
+    /// runs and files were deleted.
+    pub async fn prune(&self, id: Option<&str>) -> Result<(usize, usize)> {
+        let automations = match id {
+            Some(id) => vec![self.get(id).await?],
+            None => self.list().await?,
+        };
+        let now = chrono::Utc::now();
+        let (mut runs, mut files) = (0, 0);
+        for a in automations {
+            let pruned = self
+                .store
+                .prune_runs(&a.id, Retention::for_config(&a.config), now)
+                .await?;
+            for f in &pruned.artifacts {
+                if std::fs::remove_file(&f.path).is_ok() {
+                    files += 1;
+                }
+            }
+            for run_id in &pruned.run_ids {
+                let _ = std::fs::remove_dir(store::artifacts_dir().join(run_id));
+            }
+            runs += pruned.run_ids.len();
+        }
+        Ok((runs, files))
     }
 
     /// Turns scheduling on or off.

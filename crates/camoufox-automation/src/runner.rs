@@ -249,6 +249,67 @@ pub async fn execute(
     }
     store.save_run(&run).await?;
 
+    // Webhooks (after the run is saved, so its id can be looked up).
+    let will_retry = matches!(
+        opts.trigger,
+        Trigger::Schedule | Trigger::Retry | Trigger::CatchUp
+    ) && matches!(run.status, RunStatus::Failed | RunStatus::TimedOut)
+        && opts.attempt <= config.retries;
+    let hooks = crate::webhook::hooks_for(automation, &run, automation.last_status, will_retry);
+    if !hooks.is_empty() {
+        let events = store.list_events(&run.id, 0).await.unwrap_or_default();
+        let client = reqwest::Client::new();
+        for (event, hook) in hooks {
+            let body = crate::webhook::payload(event, automation, &run, &events);
+            let key = match &hook.hmac_secret {
+                Some(name) => match svc.get_secret(name).await {
+                    Ok(Some(v)) => Some(v),
+                    _ => {
+                        ctx.record(
+                            EventKind::System,
+                            Level::Warn,
+                            &format!(
+                                "{} webhook: secret '{name}' not found, sent unsigned",
+                                event.as_str()
+                            ),
+                            None,
+                            None,
+                        )
+                        .await;
+                        None
+                    }
+                },
+                None => None,
+            };
+            let started = std::time::Instant::now();
+            let result =
+                crate::webhook::deliver(&client, &hook.webhook, &body, key.as_deref()).await;
+            let url = ctx.redact(&hook.webhook);
+            let (level, message) = match result {
+                Ok(status) => (
+                    Level::Info,
+                    format!("{} webhook sent to {url} ({status})", event.as_str()),
+                ),
+                Err(e) => (
+                    Level::Warn,
+                    format!(
+                        "{} webhook to {url} failed: {}",
+                        event.as_str(),
+                        ctx.redact(&e)
+                    ),
+                ),
+            };
+            ctx.record(
+                EventKind::System,
+                level,
+                &message,
+                Some(started.elapsed()),
+                None,
+            )
+            .await;
+        }
+    }
+
     // Keep the automation's last-run fields current.
     if let Some(mut record) = store.get_automation(&automation.id).await? {
         record.last_run_at = Some(now);

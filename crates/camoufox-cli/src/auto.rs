@@ -4,7 +4,7 @@
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
-use camoufox_automation::{AddOutcome, AutomationService};
+use camoufox_automation::{os_service, AddOutcome, AutomationService};
 use camoufox_core::error::{CamoufoxError, Result};
 use chrono::{DateTime, Local, Utc};
 use clap::{Args, Subcommand};
@@ -142,10 +142,51 @@ enum AutoAction {
         /// Run id.
         run_id: String,
     },
+    /// Delete old runs now, following each automation's keep_* settings
+    /// (the daemon also does this every 6 hours).
+    Prune {
+        /// Only this automation.
+        id: Option<String>,
+    },
+    /// Keep `auto serve` running in the background (systemd, launchd or
+    /// Task Scheduler), started at login.
+    Service {
+        #[command(subcommand)]
+        action: ServiceAction,
+    },
     /// Manage secrets read by scripts with secret("name").
     Secret {
         #[command(subcommand)]
         action: SecretAction,
+    },
+}
+
+#[derive(Args, Clone)]
+struct ServeFlags {
+    /// Folder of .rhai files the service keeps in sync.
+    #[arg(long)]
+    watch: Option<PathBuf>,
+    /// Runs allowed at the same time.
+    #[arg(long, default_value_t = 2)]
+    concurrency: usize,
+}
+
+#[derive(Subcommand)]
+enum ServiceAction {
+    /// Install and start the background service for the current user.
+    Install {
+        #[command(flatten)]
+        flags: ServeFlags,
+        /// Only write the service file; don't enable or start it.
+        #[arg(long)]
+        no_start: bool,
+    },
+    /// Stop and remove the background service.
+    Uninstall,
+    /// Print what `install` would write, without changing anything.
+    Print {
+        #[command(flatten)]
+        flags: ServeFlags,
     },
 }
 
@@ -170,6 +211,7 @@ enum SecretAction {
 }
 
 pub async fn run(args: AutoArgs) -> Result<()> {
+    let spec_arg = args.store.clone();
     let spec = args
         .store
         .unwrap_or_else(camoufox_automation::store::default_spec);
@@ -320,6 +362,11 @@ pub async fn run(args: AutoArgs) -> Result<()> {
             };
             camoufox_automation::scheduler::serve(svc, opts, shutdown).await?;
         }
+        AutoAction::Prune { id } => {
+            let (runs, files) = svc.prune(id.as_deref()).await?;
+            println!("deleted {runs} old run(s) and {files} file(s)");
+        }
+        AutoAction::Service { action } => service_command(action, spec_arg.as_deref())?,
         AutoAction::Run {
             target,
             headed,
@@ -592,4 +639,157 @@ fn prompt(label: &str) -> Result<String> {
         return Err(CamoufoxError::Automation("empty value".into()));
     }
     Ok(value)
+}
+
+fn service_spec(flags: &ServeFlags, store: Option<&str>) -> Result<os_service::ServiceSpec> {
+    let mut args = vec!["auto".to_string()];
+    if let Some(store) = store {
+        args.push("--store".into());
+        args.push(store.into());
+    }
+    args.push("serve".into());
+    if let Some(dir) = &flags.watch {
+        args.push("--watch".into());
+        args.push(os_service::absolute(dir).to_string_lossy().into_owned());
+    }
+    args.push("--concurrency".into());
+    args.push(flags.concurrency.to_string());
+    let env = [
+        "CAMOUFOX_AUTOMATION_DIR",
+        "CAMOUFOX_AUTOMATION_STORE",
+        "CAMOUFOX_AUTOMATION_KEY",
+        "CAMOUFOX_INSTALL_DIR",
+    ]
+    .into_iter()
+    .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
+    .collect();
+    Ok(os_service::ServiceSpec {
+        exe: std::env::current_exe()?,
+        args,
+        env,
+        log_file: camoufox_automation::store::data_dir().join("daemon.log"),
+    })
+}
+
+/// Runs a service-manager command; prints it when it fails.
+fn system(program: &str, args: &[&str]) -> bool {
+    match std::process::Command::new(program).args(args).status() {
+        Ok(s) if s.success() => true,
+        Ok(s) => {
+            eprintln!("`{program} {}` exited with {s}", args.join(" "));
+            false
+        }
+        Err(e) => {
+            eprintln!("could not run `{program}`: {e}");
+            false
+        }
+    }
+}
+
+fn service_command(action: ServiceAction, store: Option<&str>) -> Result<()> {
+    match action {
+        ServiceAction::Print { flags } => {
+            let spec = service_spec(&flags, store)?;
+            if let Some(path) = os_service::unit_path() {
+                println!("# {}", path.display());
+            }
+            print!("{}", os_service::render(&spec));
+            if cfg!(windows) {
+                println!();
+            }
+        }
+        ServiceAction::Install { flags, no_start } => {
+            let spec = service_spec(&flags, store)?;
+            if cfg!(windows) {
+                let args = os_service::schtasks_create_args(&spec);
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                if no_start {
+                    println!("schtasks {}", args.join(" "));
+                    return Ok(());
+                }
+                if !system("schtasks", &args) {
+                    return Err(CamoufoxError::Automation(
+                        "could not create the scheduled task".into(),
+                    ));
+                }
+                system("schtasks", &["/Run", "/TN", os_service::NAME]);
+                println!(
+                    "installed: task '{}' starts `camoufox auto serve` at logon",
+                    os_service::NAME
+                );
+                println!("remove it with `camoufox auto service uninstall`");
+                return Ok(());
+            }
+            let path = os_service::unit_path()
+                .ok_or_else(|| CamoufoxError::Automation("no home directory".into()))?;
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::create_dir_all(camoufox_automation::store::data_dir())?;
+            std::fs::write(&path, os_service::render(&spec))?;
+            println!("wrote {}", path.display());
+            let path_str = path.to_string_lossy().into_owned();
+            if cfg!(target_os = "macos") {
+                if no_start {
+                    println!("start it with: launchctl load -w {path_str}");
+                } else {
+                    system("launchctl", &["unload", &path_str]);
+                    if system("launchctl", &["load", "-w", &path_str]) {
+                        println!("started; log: {}", spec.log_file.display());
+                    }
+                }
+            } else if no_start {
+                println!(
+                    "start it with: systemctl --user enable --now {}",
+                    os_service::NAME
+                );
+            } else {
+                let ok = system("systemctl", &["--user", "daemon-reload"])
+                    && system(
+                        "systemctl",
+                        &["--user", "enable", "--now", os_service::NAME],
+                    );
+                if ok {
+                    println!(
+                        "started; follow it with: journalctl --user -u {} -f",
+                        os_service::NAME
+                    );
+                    println!("to keep it running after you log out: loginctl enable-linger $USER");
+                } else {
+                    println!(
+                        "start it by hand with: systemctl --user daemon-reload && systemctl --user enable --now {}",
+                        os_service::NAME
+                    );
+                }
+            }
+        }
+        ServiceAction::Uninstall => {
+            if cfg!(windows) {
+                system("schtasks", &["/End", "/TN", os_service::NAME]);
+                system("schtasks", &["/Delete", "/F", "/TN", os_service::NAME]);
+                println!("removed task '{}'", os_service::NAME);
+                return Ok(());
+            }
+            let Some(path) = os_service::unit_path() else {
+                return Ok(());
+            };
+            let path_str = path.to_string_lossy().into_owned();
+            if cfg!(target_os = "macos") {
+                system("launchctl", &["unload", "-w", &path_str]);
+            } else {
+                system(
+                    "systemctl",
+                    &["--user", "disable", "--now", os_service::NAME],
+                );
+            }
+            match std::fs::remove_file(&path) {
+                Ok(()) => println!("removed {}", path.display()),
+                Err(_) => println!("no service file at {}", path.display()),
+            }
+            if !cfg!(target_os = "macos") {
+                system("systemctl", &["--user", "daemon-reload"]);
+            }
+        }
+    }
+    Ok(())
 }

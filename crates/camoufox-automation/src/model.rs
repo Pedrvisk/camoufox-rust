@@ -325,6 +325,15 @@ impl Default for Retention {
     }
 }
 
+/// What `prune_runs` deleted.
+#[derive(Debug, Clone, Default)]
+pub struct Pruned {
+    /// Ids of the deleted runs.
+    pub run_ids: Vec<String>,
+    /// Files recorded by those runs (the caller deletes them).
+    pub artifacts: Vec<Artifact>,
+}
+
 impl Retention {
     /// Retention of one automation (its `config()` overrides).
     pub fn for_config(config: &AutomationConfig) -> Self {

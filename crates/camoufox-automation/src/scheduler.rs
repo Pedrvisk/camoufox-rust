@@ -23,6 +23,9 @@ use crate::schedule::Schedule;
 use crate::service::{AddOutcome, AutomationService};
 use crate::store::data_dir;
 
+/// How often old runs are pruned while the daemon runs.
+const PRUNE_EVERY: Duration = Duration::from_secs(6 * 3600);
+
 /// Called with one human-readable line per daemon event.
 pub type Notice = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -195,7 +198,18 @@ pub async fn serve(
     ));
 
     tokio::pin!(shutdown);
+    let mut last_prune: Option<std::time::Instant> = None;
     loop {
+        if last_prune.is_none_or(|t| t.elapsed() >= PRUNE_EVERY) {
+            last_prune = Some(std::time::Instant::now());
+            match d.svc.prune(None).await {
+                Ok((0, _)) => {}
+                Ok((runs, files)) => d.notice(&format!(
+                    "retention: deleted {runs} old run(s) and {files} file(s)"
+                )),
+                Err(e) => d.notice(&format!("retention failed: {e}")),
+            }
+        }
         d.sync_watch_dir().await;
         let wake = d.dispatch_due().await?;
         let sleep_for = wake

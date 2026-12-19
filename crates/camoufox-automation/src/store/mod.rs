@@ -11,7 +11,9 @@ use async_trait::async_trait;
 use camoufox_core::error::{CamoufoxError, Result};
 use chrono::{DateTime, Utc};
 
-use crate::model::{Artifact, AutomationRecord, Retention, Run, RunEvent, RunFilter, RunStatus};
+use crate::model::{
+    Artifact, AutomationRecord, Pruned, Retention, Run, RunEvent, RunFilter, RunStatus,
+};
 
 #[cfg(feature = "sqlite")]
 mod sqlite;
@@ -107,14 +109,14 @@ pub trait AutomationStore: Send + Sync {
     async fn delete_secret(&self, name: &str) -> Result<bool>;
 
     /// Deletes runs of `automation_id` beyond `retention` (pinned and
-    /// unfinished runs stay). Returns the artifacts of the deleted runs so
-    /// the caller can remove the files.
+    /// unfinished runs stay). Returns the deleted run ids and their
+    /// artifacts so the caller can remove the files.
     async fn prune_runs(
         &self,
         automation_id: &str,
         retention: Retention,
         now: DateTime<Utc>,
-    ) -> Result<Vec<Artifact>>;
+    ) -> Result<Pruned>;
 }
 
 /// Opens a store from a spec (see the module docs).

@@ -10,7 +10,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{status_str, AutomationStore};
 use crate::model::{
-    Artifact, AutomationRecord, EventKind, Level, Retention, Run, RunEvent, RunFilter, RunStatus,
+    Artifact, AutomationRecord, EventKind, Level, Pruned, Retention, Run, RunEvent, RunFilter,
+    RunStatus,
 };
 
 const SCHEMA: &str = r#"
@@ -468,7 +469,7 @@ impl AutomationStore for SqliteAutomationStore {
         automation_id: &str,
         retention: Retention,
         now: DateTime<Utc>,
-    ) -> Result<Vec<Artifact>> {
+    ) -> Result<Pruned> {
         let aid = automation_id.to_string();
         let ok_cutoff = ts(now - chrono::Duration::days(retention.keep_days as i64));
         let failed_cutoff = ts(now - chrono::Duration::days(retention.keep_failed_days as i64));
@@ -505,7 +506,10 @@ impl AutomationStore for SqliteAutomationStore {
                 tx.execute("DELETE FROM runs WHERE id = ?1", [id])?;
             }
             tx.commit()?;
-            Ok(artifacts)
+            Ok(Pruned {
+                run_ids: doomed,
+                artifacts,
+            })
         })
         .await
     }

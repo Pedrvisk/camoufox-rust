@@ -51,6 +51,16 @@ workspace.
   `--watch` keeps a folder of `.rhai` files in sync. A `daemon.lock` stops
   two daemons sharing one data directory, and runs cut off by a crash are
   marked `interrupted` on the next start.
+- Webhooks: `on_failure` (after the last attempt), `on_recovered` and
+  `on_success` POST a JSON summary of the run (automation, run id, status,
+  error, failed step, outputs, the command to view it), optionally signed
+  with HMAC-SHA256 in `X-Camoufox-Signature`; 3 delivery attempts, result
+  saved in the run's timeline.
+- Retention: the daemon deletes old runs and their files at start and every
+  6 hours (`keep_runs`, `keep_days`, `keep_failed_days`); `auto prune [id]`
+  does it on demand.
+- `camoufox auto service install|uninstall|print`: runs `auto serve` in the
+  background with systemd (user unit), launchd or Task Scheduler.
 - Seven example automations in `examples/automation/` (API call, daily
   screenshot, price watcher, Telegram post, login with a secret, scrape to
   an API with multipart upload, Cloudflare check), each checked by the

@@ -37,6 +37,8 @@ emit("title", page.evaluate("document.title"));
 - [Running on a schedule](#running-on-a-schedule)
 - [Run history](#run-history)
 - [Webhooks](#webhooks)
+- [Running as a service](#running-as-a-service)
+- [Old runs](#old-runs)
 - [CLI reference](#cli-reference)
 - [Examples](#examples)
 - [Using it from Rust](#using-it-from-rust)
@@ -305,8 +307,7 @@ The daemon prints one line per event:
   happens. Runs that a crash cut off are marked `interrupted`.
 - On Ctrl+C, it stops starting new runs and waits for the running ones to finish.
 
-To keep it running on a server, start it from systemd, launchd, Task Scheduler,
-`tmux` or similar.
+To keep it running in the background, see [Running as a service](#running-as-a-service).
 
 ## Run history
 
@@ -328,9 +329,6 @@ used. Old runs are deleted according to `keep_runs`, `keep_days` and
 
 ## Webhooks
 
-> Webhook sending is part of the next update. You can already write these keys in
-> `config()`, and they are validated.
-
 ```rhai
 config(#{
     on_failure:   #{ webhook: "https://example.com/hooks/failed", hmac_secret: "hook_key" },
@@ -339,10 +337,72 @@ config(#{
 });
 ```
 
-The URL receives a JSON POST with the automation, the run id, the status, the
-error and failed step, and the command to view the run. With `hmac_secret` (the
-name of a stored secret), the body is signed with HMAC-SHA256 in the
-`X-Camoufox-Signature` header.
+Each URL receives a JSON POST when a run ends:
+
+- `on_failure` fires when a run fails or times out and no retry follows. With
+  `retries: 2`, it fires only after the last attempt.
+- `on_recovered` fires when a run succeeds right after a failed one.
+- `on_success` fires after every successful run.
+
+```json
+{
+  "event": "failure",
+  "automation": { "id": "price_watch", "name": null, "version": 3 },
+  "run": {
+    "id": "price_watch-20261219093000-5f1c",
+    "status": "failed",
+    "trigger": "retry",
+    "attempt": 3,
+    "scheduled_for": "2026-12-19T09:30:00Z",
+    "started_at": "2026-12-19T09:33:00Z",
+    "finished_at": "2026-12-19T09:33:12Z",
+    "duration_ms": 12000,
+    "error": "no price in '' (line 24)",
+    "failed_step": "read text .price >> nth=0",
+    "outputs": {}
+  },
+  "view": "camoufox auto show-run price_watch-20261219093000-5f1c"
+}
+```
+
+With `hmac_secret`, which is the name of a stored secret, the header
+`X-Camoufox-Signature: sha256=<hex>` holds the HMAC-SHA256 of the body keyed with
+that secret. Your endpoint can check it to know the call is genuine. A delivery is
+tried up to 3 times, and the result is saved in the run's timeline. Secrets are
+masked in the body as everywhere else.
+
+To get the failure in Telegram or any chat, point the webhook at a small endpoint
+of yours, or send the message from the script itself with `http_request`.
+
+## Running as a service
+
+`auto service install` keeps `auto serve` running in the background and starts it
+when you log in. It uses systemd on Linux, launchd on macOS and Task Scheduler on
+Windows:
+
+```bash
+camoufox auto service print --watch ~/automations      # see what would be installed
+camoufox auto service install --watch ~/automations --concurrency 3
+camoufox auto service uninstall
+```
+
+- **Linux** writes `~/.config/systemd/user/camoufox-auto.service` and enables it.
+  Logs: `journalctl --user -u camoufox-auto -f`. On a server, run
+  `loginctl enable-linger $USER` so it keeps running after you log out.
+- **macOS** writes `~/Library/LaunchAgents/dev.camoufox.auto.plist` and loads it.
+  The log goes to `daemon.log` in the data folder.
+- **Windows** creates the `camoufox-auto` task, which runs at logon.
+
+The `CAMOUFOX_AUTOMATION_*` and `CAMOUFOX_INSTALL_DIR` variables set when you run
+`install` are copied into the service. `--no-start` only writes the file.
+
+## Old runs
+
+Every automation keeps at most `keep_runs` runs (default 200). Successful runs
+older than `keep_days` (30) and failed ones older than `keep_failed_days` (90) are
+deleted together with their screenshots. The daemon does this when it starts and
+every 6 hours. `camoufox auto prune [id]` does it right away. Pinned runs and runs
+still going are never deleted.
 
 ## CLI reference
 
@@ -366,6 +426,8 @@ default is `$CAMOUFOX_AUTOMATION_STORE`, otherwise SQLite in the data folder).
 | `auto logs <run-id> [--follow]` | A run's timeline |
 | `auto artifacts <run-id> [-o dir]` | Copies a run's files |
 | `auto pin <run-id>`, `auto unpin <run-id>` | Keeps a run forever, or not |
+| `auto prune [id]` | Deletes old runs now |
+| `auto service install\|uninstall\|print` | Background service (systemd, launchd, Task Scheduler) |
 | `auto secret set\|list\|rm` | Secrets |
 
 | Variable | Meaning |

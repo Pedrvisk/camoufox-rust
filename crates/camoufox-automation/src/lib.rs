@@ -2,6 +2,7 @@
 pub mod config;
 pub mod duration;
 pub mod model;
+pub mod os_service;
 pub mod runner;
 pub mod schedule;
 pub mod scheduler;
@@ -12,3 +13,4 @@ pub mod service;
 pub use service::{AddOutcome, AutomationService};
 pub mod store;
 pub mod templates;
+pub mod webhook;
