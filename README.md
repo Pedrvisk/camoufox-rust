@@ -661,15 +661,6 @@ Firefox ignores credentials in `--proxy-server`. Two native paths make
 No authentication is needed for browser downloads: release discovery and
 downloads hit the public GitHub API (60 requests/hour per IP unauthenticated).
 
-## Releasing
-
-1. Update `CHANGELOG.md` and the workspace version in `Cargo.toml`.
-2. Tag and push: `git tag v0.10.0 && git push origin v0.10.0`. The
-   Release workflow builds the CLI archives and creates the GitHub
-   Release.
-3. Run the "Publish to crates.io" workflow, first as a dry run, then with
-   "dry_run" unchecked (needs the `CARGO_REGISTRY_TOKEN` secret).
-
 ## Build & test
 
 ```bash
