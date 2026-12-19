@@ -1,8 +1,8 @@
 //! Cloudflare detection & solving end-to-end.
 //!
-//! Launches the real browser through the native Juggler driver. Skips
-//! (with a notice) when the browser is not installed — run `camoufox
-//! fetch` first. Actual challenge solving against live Cloudflare
+//! Launches the real browser through the native Juggler driver. Ignored by
+//! default: run `camoufox fetch`, then `cargo test -- --ignored` (the
+//! nightly CI workflow does this). Actual challenge solving against live Cloudflare
 //! endpoints is flaky in CI (headless Turnstile failures are a known
 //! upstream issue), so those tests are gated behind
 //! `CAMOUFOX_CF_INTERSTITIAL_TEST=<url>`.
@@ -38,11 +38,12 @@ fn test_options() -> LaunchOptions {
 }
 
 #[tokio::test]
+#[ignore = "needs the Camoufox browser; run `camoufox fetch`, then `cargo test -- --ignored`"]
 async fn no_false_positive_on_plain_pages() {
-    if !browser_installed() {
-        eprintln!("skipping: Camoufox not installed (run `camoufox fetch`)");
-        return;
-    }
+    assert!(
+        browser_installed(),
+        "Camoufox not installed: run `camoufox fetch` first"
+    );
 
     let mut browser = camoufox_juggler::launch_with_juggler(&test_options())
         .await
@@ -62,11 +63,12 @@ async fn no_false_positive_on_plain_pages() {
 }
 
 #[tokio::test]
+#[ignore = "needs the Camoufox browser; run `camoufox fetch`, then `cargo test -- --ignored`"]
 async fn solve_reports_no_challenge_and_never_hangs() {
-    if !browser_installed() {
-        eprintln!("skipping: Camoufox not installed (run `camoufox fetch`)");
-        return;
-    }
+    assert!(
+        browser_installed(),
+        "Camoufox not installed: run `camoufox fetch` first"
+    );
 
     let mut browser = camoufox_juggler::launch_with_juggler(&test_options())
         .await
@@ -95,11 +97,12 @@ async fn solve_reports_no_challenge_and_never_hangs() {
 /// Cloudflare-protected site and a residential-looking network:
 /// `CAMOUFOX_CF_INTERSTITIAL_TEST=https://protected.example cargo test -p camoufox-juggler --test cloudflare`
 #[tokio::test]
+#[ignore = "needs the Camoufox browser; run `camoufox fetch`, then `cargo test -- --ignored`"]
 async fn live_interstitial_solve() {
-    if !browser_installed() {
-        eprintln!("skipping: Camoufox not installed (run `camoufox fetch`)");
-        return;
-    }
+    assert!(
+        browser_installed(),
+        "Camoufox not installed: run `camoufox fetch` first"
+    );
     let Some(target) = std::env::var("CAMOUFOX_CF_INTERSTITIAL_TEST")
         .ok()
         .filter(|value| !value.is_empty())

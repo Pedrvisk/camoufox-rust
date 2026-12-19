@@ -130,8 +130,8 @@ pub struct TerritoryInfo {
 }
 
 fn attr<'a>(e: &quick_xml::events::attributes::Attribute<'a>, name: &str) -> Option<String> {
-    if e.key.as_ref() == name.as_bytes() {
-        Some(String::from_utf8_lossy(&e.value).into_owned())
+    if e.key.as_ref() == name {
+        Some(e.value.to_string())
     } else {
         None
     }
@@ -173,7 +173,7 @@ fn parse_territory_info(xml: &str) -> Result<TerritoryInfo> {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 let name = e.name();
-                if name.as_ref() == b"territory" {
+                if name.as_ref() == "territory" {
                     let mut code = String::new();
                     let mut literacy = 0.0;
                     let mut population = 0.0;
@@ -192,18 +192,18 @@ fn parse_territory_info(xml: &str) -> Result<TerritoryInfo> {
                         population,
                         languages: Vec::new(),
                     });
-                } else if name.as_ref() == b"languagePopulation" {
+                } else if name.as_ref() == "languagePopulation" {
                     read_lang_pop(&e, &mut current_territory);
                 }
             }
             // <languagePopulation .../> is a self-closing tag → Empty event.
             Ok(Event::Empty(e)) => {
-                if e.name().as_ref() == b"languagePopulation" {
+                if e.name().as_ref() == "languagePopulation" {
                     read_lang_pop(&e, &mut current_territory);
                 }
             }
             Ok(Event::End(e)) => {
-                if e.name().as_ref() == b"territory" {
+                if e.name().as_ref() == "territory" {
                     if let Some(t) = current_territory.take() {
                         info.territories.push(t);
                     }

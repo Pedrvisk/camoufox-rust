@@ -8,8 +8,8 @@
 //!
 //! - [`launch_with_juggler`] prepares the launch (fingerprint, env, prefs)
 //!   through the `camoufox` facade and spawns the browser with the Juggler
-//!   pipe connected (FDs 3/4 on Unix, `PW_PIPE_READ`/`PW_PIPE_WRITE`
-//!   inheritable handles on Windows)
+//!   pipe connected (FDs 3/4 on Unix; CRT fds 3/4 passed through
+//!   `STARTUPINFO.lpReserved2` on Windows)
 //! - [`JugglerBrowser`] manages contexts, pages, cookies, downloads and
 //!   the credentials-aware proxy configuration
 //! - [`JugglerPage`] navigates, evaluates JS, screenshots, captures

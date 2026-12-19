@@ -1,0 +1,18 @@
+# cargo-audit configuration. Every ignored advisory needs a reason and
+# should be revisited when the upstream crate ships a fix.
+[advisories]
+ignore = [
+    # rsa (Marvin attack, no fixed release yet). Only reached through
+    # sqlx-mysql, i.e. the optional `mysql` persona store; the client never
+    # performs RSA private-key operations.
+    "RUSTSEC-2023-0071",
+    # zip 2.x pulled in by veilus-fingerprint-data, which only reads its own
+    # bundled fingerprint data. camoufox-rust extracts downloaded archives
+    # with zip 9.x. Drop these once veilus-fingerprint moves to zip >= 9.0.5.
+    "RUSTSEC-2026-0367",
+    "RUSTSEC-2026-0368",
+    "RUSTSEC-2026-0369",
+    "RUSTSEC-2026-0429",
+    "RUSTSEC-2026-0545",
+    "RUSTSEC-2026-0548",
+]

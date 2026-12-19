@@ -281,7 +281,7 @@ mod tests {
 
         let mut buffer = std::io::Cursor::new(Vec::new());
         let mut writer = zip::ZipWriter::new(&mut buffer);
-        let options: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
+        let options = zip::write::SimpleFileOptions::default();
         writer.start_file("hello.txt", options).unwrap();
         writer.write_all(b"hello").unwrap();
         writer.finish().unwrap();

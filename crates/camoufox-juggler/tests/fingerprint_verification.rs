@@ -2,8 +2,8 @@
 //!
 //! Launches the real browser through the native Juggler driver, reads the
 //! spoofed surfaces from a live page and asserts they match the generated
-//! fingerprint. Skips (with a notice) when the browser is not installed —
-//! run `camoufox fetch` first.
+//! fingerprint. Ignored by default: run `camoufox fetch`, then
+//! `cargo test -- --ignored` (the nightly CI workflow does this).
 
 use camoufox::builder::{HeadlessMode, LaunchOptions};
 use camoufox_core::os::SupportedOs;
@@ -22,11 +22,12 @@ fn browser_installed() -> bool {
 }
 
 #[tokio::test]
+#[ignore = "needs the Camoufox browser; run `camoufox fetch`, then `cargo test -- --ignored`"]
 async fn fingerprint_injection_matches_generated_identity() {
-    if !browser_installed() {
-        eprintln!("skipping: Camoufox not installed (run `camoufox fetch`)");
-        return;
-    }
+    assert!(
+        browser_installed(),
+        "Camoufox not installed: run `camoufox fetch` first"
+    );
 
     let options = LaunchOptions {
         os: vec![SupportedOs::Linux],
@@ -106,11 +107,12 @@ async fn fingerprint_injection_matches_generated_identity() {
 }
 
 #[tokio::test]
+#[ignore = "needs the Camoufox browser; run `camoufox fetch`, then `cargo test -- --ignored`"]
 async fn persistent_profile_and_session_roundtrip() {
-    if !browser_installed() {
-        eprintln!("skipping: Camoufox not installed (run `camoufox fetch`)");
-        return;
-    }
+    assert!(
+        browser_installed(),
+        "Camoufox not installed: run `camoufox fetch` first"
+    );
 
     let profile = tempfile::tempdir().unwrap();
     let options = LaunchOptions {

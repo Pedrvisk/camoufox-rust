@@ -105,18 +105,12 @@ pub async fn get_geolocation(ip: &str) -> Result<Geolocation> {
             ip.parse()
                 .map_err(|_| CamoufoxError::InvalidIp(ip.to_string()))?,
         )
-        .map_err(|e| CamoufoxError::MaxMind(format!("lookup failed: {e}")))?;
+        .and_then(|result| result.decode())
+        .map_err(|e| CamoufoxError::MaxMind(format!("lookup failed: {e}")))?
+        .ok_or_else(|| CamoufoxError::UnknownIpLocation(format!("Unknown IP location: {ip}")))?;
 
-    let iso_code = response
-        .country
-        .as_ref()
-        .and_then(|c| c.iso_code)
-        .map(str::to_uppercase);
-    let Some(location) = response.location else {
-        return Err(CamoufoxError::UnknownIpLocation(format!(
-            "Unknown IP location: {ip}"
-        )));
-    };
+    let iso_code = response.country.iso_code.map(str::to_uppercase);
+    let location = response.location;
 
     let (Some(longitude), Some(latitude), Some(time_zone), Some(iso_code)) = (
         location.longitude,

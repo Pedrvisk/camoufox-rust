@@ -12,6 +12,13 @@ documentation.workspace = true
 keywords = ["camoufox", "antidetect", "fingerprint", "browser", "cli"]
 categories = ["command-line-utilities"]
 
+[features]
+# The CLI ships every persona store backend; library users opt in through
+# camoufox-store's `mysql` / `s3` features.
+default = ["mysql", "s3"]
+mysql = ["camoufox-store/mysql"]
+s3 = ["camoufox-store/s3"]
+
 [[bin]]
 name = "camoufox"
 path = "src/main.rs"

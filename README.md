@@ -77,6 +77,13 @@ camoufox persona where
 
 Custom backends implement the `camoufox_store::StorageProvider` trait.
 
+The CLI ships every backend. As a library, `camoufox-store` enables only
+`sqlite` by default; opt into the others with its features:
+
+```toml
+camoufox-store = { version = "0.9", features = ["mysql", "s3"] }
+```
+
 ## Library
 
 ```rust
@@ -504,18 +511,27 @@ downloads hit the public GitHub API (60 requests/hour per IP unauthenticated).
 cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets  # 0 warnings
+cargo audit                             # dependency advisories (see .cargo/audit.toml)
 ```
 
-Requires Rust 1.75+. The browser binaries (~600MB) are downloaded on demand
-into the per-user cache directory.
+Requires Rust 1.89+ (checked in CI). The browser binaries (~600MB) are
+downloaded on demand into the per-user cache directory.
 
-Integration tests launch the real browser and are skipped when it is not
-installed — run `camoufox fetch` first.
+Integration tests launch the real browser, so they are `#[ignore]`d by
+default. Run them with:
+
+```bash
+cargo run -p camoufox-cli -- fetch
+cargo test --workspace -- --ignored
+```
+
+The `Integration` workflow runs them nightly (and on demand).
 
 ## Notes
 
-- The Juggler pipe transport works on Unix (FDs 3/4) and Windows
-  (`PW_PIPE_READ`/`PW_PIPE_WRITE` inheritable handles).
+- The Juggler pipe transport works on Unix (FDs 3/4, moved into place in a
+  `pre_exec` hook) and Windows (the pipes are handed over as CRT fds 3/4
+  through `STARTUPINFO.lpReserved2`, the same mechanism Node/libuv uses).
 - Firefox caps cookie expiry at ~400 days; session restore clamps far-future
   cookies to stay under the cap.
 - With a persistent profile (`persistent_profile`), pages run in the default
@@ -542,10 +558,10 @@ Implemented in this release:
 5. **Fingerprint cache** — personas persisted keyed by seed through
    pluggable storage providers (file / SQLite / MySQL / S3 / custom),
    enabling stable personas across runs
-6. **Windows support for the Juggler pipe transport** — the transport now
-   creates inheritable anonymous pipes and passes them through the
-   `PW_PIPE_READ`/`PW_PIPE_WRITE` environment variables (the mechanism
-   Firefox's Juggler patch expects on Windows), so `launch_with_juggler`
+6. **Windows support for the Juggler pipe transport** — the transport
+   creates anonymous pipes and delivers them as CRT file descriptors 3/4
+   through `STARTUPINFO.lpReserved2` (the MSVCRT fd-inheritance blob
+   libuv writes when Node spawns Firefox), so `launch_with_juggler`
    works on Windows as well as Unix
 7. **Network events & request interception** — `page.network_events()`
    streams typed `Network.*` events (requests, responses, failures,
@@ -653,3 +669,70 @@ Ideas for future releases:
 - Drag & drop dispatch (`Page.dispatchDragEvent`)
 - HTTP basic auth credentials (`Browser.setHTTPCredentials`)
 - Online/offline emulation (`Browser.setOnlineOverride`)
+
+### Plano de melhorias
+
+Levantado na revisão de código de dezembro de 2026, em ordem de valor por
+esforço. Os itens marcados com ✅ já foram feitos.
+
+#### 1. Ganhos rápidos (alto valor, pouco esforço)
+
+- ✅ **Dependências:** `cargo update` + `zip` 9, `quick-xml` 0.42, `rusqlite`
+  0.44, `maxminddb` 0.34 e `indicatif` 0.18. O `cargo audit` agora roda no
+  CI. Os alertas ignorados ficam em `.cargo/audit.toml`, cada um com a sua
+  justificativa: `rsa` vem do `sqlx` mysql e ainda não tem correção, e o
+  `zip` 2.x vem do `veilus-fingerprint-data`, que só lê os próprios dados
+  embutidos.
+- ✅ **MSRV real:** Rust 1.89, com um job de CI nessa versão.
+- ✅ **`camoufox-store` enxuto:** só `sqlite` como feature padrão. A CLI
+  continua com todos os backends.
+- ✅ **Docs do transporte Windows** corrigidas (`STARTUPINFO.lpReserved2`, não
+  `PW_PIPE_*`).
+- ✅ **Testes de integração** com `#[ignore]` (sem "falso verde") e um
+  workflow noturno que roda `camoufox fetch` + `cargo test -- --ignored`.
+
+#### 2. Robustez
+
+- **Instalação atômica:** baixar e extrair em staging e depois fazer
+  `rename`. Gravar direto em disco, sem guardar o zip em memória, e não
+  repetir tentativas em erros 4xx.
+- **Credenciais do proxy:** tirar do `background.js` em texto puro em
+  `addons/` e gravar com permissão 0600 dentro do perfil temporário.
+- **GeoIP com SOCKS:** habilitar a feature `socks` do reqwest.
+- **Popups:** expor `popup_events()`/`pages()` em vez de descartar os
+  `attachedToTarget` de outros targets.
+- **SQLite e GeoIP:** usar `spawn_blocking` no SQLite e cachear o leitor
+  do GeoIP (hoje o `.mmdb` é relido a cada launch).
+
+#### 3. API e experiência de uso
+
+- **Seletores:** API com auto-wait (`page.locator("button#ok").click()`,
+  `fill`, `wait_for_selector`, `text()`, `is_visible()`) em vez de
+  clique por coordenada.
+- **Frames:** API de frames/iframes (`evaluate` hoje só roda no frame
+  principal).
+- **Proxy:** um único `ProxyConfig::parse` usando o crate `url`, no lugar
+  dos cinco parsers atuais.
+- **`LaunchOptions`:** um builder, já que a struct tem mais de 30 campos.
+- **`examples/`:** exemplos executáveis para scraping, proxy autenticado,
+  orquestrador, HAR e Cloudflare.
+
+#### 4. Arquitetura
+
+- **`page.rs`:** dividir em módulos (navegação, runtime, DOM, rede,
+  mídia).
+- **Protocolo tipado:** structs serde para parâmetros e respostas em vez de
+  `serde_json::Value`.
+- **Erros:** variantes com dados (método, código, timeout) em vez de
+  `String`.
+- **Logs:** `tracing` com spans por browser e página.
+- **Pipe no Unix:** `tokio::net::unix::pipe` no lugar de `tokio::fs::File`,
+  e busca do `\0` sem reprocessar o buffer.
+
+#### 5. Novas funcionalidades
+
+- Pool de páginas e contextos reutilizáveis no orquestrador.
+- Health check e restart automático de browsers travados ou que crasharam.
+- Métricas por persona (taxa de bloqueio, desafios do Cloudflare).
+- Releases com binários da CLI (Linux, macOS, Windows) e publicação no
+  crates.io.

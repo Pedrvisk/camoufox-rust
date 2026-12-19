@@ -528,7 +528,7 @@ impl JugglerPage {
         // Wait for our navigation to commit (or a same-document navigation).
         self.wait_until(
             || {
-                navigation_id.as_deref().map_or(true, |id| {
+                navigation_id.as_deref().is_none_or(|id| {
                     self.state
                         .commits
                         .lock()
@@ -607,7 +607,7 @@ impl JugglerPage {
         // Wait for our navigation to commit (or a same-document navigation).
         self.wait_until(
             || {
-                navigation_id.as_deref().map_or(true, |id| {
+                navigation_id.as_deref().is_none_or(|id| {
                     self.state
                         .commits
                         .lock()

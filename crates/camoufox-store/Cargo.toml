@@ -13,7 +13,7 @@ keywords = ["camoufox", "persona", "storage", "sqlite", "s3"]
 categories = ["web-programming", "database"]
 
 [features]
-default = ["sqlite", "mysql", "s3"]
+default = ["sqlite"]
 sqlite = ["dep:rusqlite"]
 mysql = ["dep:sqlx"]
 s3 = ["dep:hmac", "dep:sha2", "dep:base64"]
