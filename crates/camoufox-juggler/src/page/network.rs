@@ -1,33 +1,66 @@
 //! Network: cookies, request interception, response bodies, WebSockets, extra headers and local storage.
 
 use super::*;
+use crate::protocol::commands::Cookie;
 
 impl JugglerPage {
-    /// Cookies for this page's browser context.
+    /// Cookies for this page's browser context, as raw JSON objects.
+    ///
+    /// [`JugglerPage::cookie_list`] returns the same cookies typed.
     pub async fn cookies(&self) -> Result<Vec<Value>> {
-        let mut params = serde_json::json!({});
-        if let Some(context) = &self.browser_context_id {
-            params["browserContextId"] = Value::String(context.clone());
-        }
-        let result = self
-            .connection
-            .send_command(None, "Browser.getCookies", params, DEFAULT_COMMAND_TIMEOUT)
-            .await?;
-        Ok(result
-            .get("cookies")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default())
+        let cookies = self.cookie_list().await?;
+        cookies
+            .into_iter()
+            .map(|cookie| serde_json::to_value(cookie).map_err(JugglerError::from))
+            .collect()
     }
 
-    /// Sets cookies in this page's browser context.
+    /// Sets cookies in this page's browser context from raw JSON objects.
+    ///
+    /// [`JugglerPage::add_cookies`] takes typed cookies.
     pub async fn set_cookies(&self, cookies: &[Value]) -> Result<()> {
-        let mut params = serde_json::json!({"cookies": cookies});
-        if let Some(context) = &self.browser_context_id {
-            params["browserContextId"] = Value::String(context.clone());
-        }
+        let cookies = cookies
+            .iter()
+            .cloned()
+            .map(serde_json::from_value)
+            .collect::<std::result::Result<Vec<Cookie>, _>>()
+            .map_err(JugglerError::from)?;
+        self.add_cookies(&cookies).await
+    }
+
+    /// Cookies for this page's browser context (`Browser.getCookies`).
+    pub async fn cookie_list(&self) -> Result<Vec<Cookie>> {
+        let command = crate::protocol::commands::GetCookies {
+            browser_context_id: self.browser_context_id.clone(),
+        };
+        let result = self
+            .connection
+            .call(None, &command, DEFAULT_COMMAND_TIMEOUT)
+            .await?;
+        Ok(result.cookies)
+    }
+
+    /// Adds or replaces cookies in this page's browser context
+    /// (`Browser.setCookies`).
+    pub async fn add_cookies(&self, cookies: &[Cookie]) -> Result<()> {
+        let command = crate::protocol::commands::SetCookies {
+            browser_context_id: self.browser_context_id.clone(),
+            cookies: cookies.to_vec(),
+        };
         self.connection
-            .send_command(None, "Browser.setCookies", params, DEFAULT_COMMAND_TIMEOUT)
+            .call(None, &command, DEFAULT_COMMAND_TIMEOUT)
+            .await?;
+        Ok(())
+    }
+
+    /// Deletes every cookie in this page's browser context
+    /// (`Browser.clearCookies`).
+    pub async fn clear_cookies(&self) -> Result<()> {
+        let command = crate::protocol::commands::ClearCookies {
+            browser_context_id: self.browser_context_id.clone(),
+        };
+        self.connection
+            .call(None, &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }

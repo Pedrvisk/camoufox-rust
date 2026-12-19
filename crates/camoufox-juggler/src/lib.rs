@@ -123,7 +123,7 @@ pub use orchestrator::{
 pub use page::{Dialog, FileChooser, JugglerPage};
 pub use permission::Permission;
 pub use pool::{PagePool, PoolOptions, PooledPage};
-pub use protocol::commands::{HttpCredentials, OnlineOverride};
+pub use protocol::commands::{Cookie, HttpCredentials, OnlineOverride};
 pub use screencast::{ScreencastFrame, ScreencastFrames};
 pub use verify::{verify_fingerprint, SurfaceCheck, VerificationReport};
 pub use worker::{WorkerEvent, WorkerEvents, WorkerInfo};

@@ -291,10 +291,9 @@ impl JugglerBrowser {
         has_touch: Option<bool>,
     ) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 None,
-                "Browser.setTouchOverride",
-                crate::emulation::touch_override(browser_context_id, has_touch),
+                &crate::emulation::touch_override(browser_context_id, has_touch),
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -410,10 +409,9 @@ impl JugglerBrowser {
     /// Clears the browser's cache (`Browser.clearCache`).
     pub async fn clear_cache(&self) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 None,
-                "Browser.clearCache",
-                serde_json::json!({}),
+                &crate::protocol::commands::ClearCache {},
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -427,17 +425,12 @@ impl JugglerBrowser {
         browser_context_id: Option<&str>,
         disabled: bool,
     ) -> Result<()> {
-        let mut params = serde_json::json!({"cacheDisabled": disabled});
-        if let Some(id) = browser_context_id {
-            params["browserContextId"] = Value::String(id.to_string());
-        }
+        let command = crate::protocol::commands::SetCacheDisabled {
+            browser_context_id: browser_context_id.map(str::to_string),
+            cache_disabled: disabled,
+        };
         self.connection
-            .send_command(
-                None,
-                "Browser.setCacheDisabled",
-                params,
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(None, &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }

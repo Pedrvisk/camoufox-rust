@@ -114,10 +114,9 @@ impl JugglerPage {
     /// ```
     pub async fn emulate_media(&self, media: &crate::emulation::EmulatedMedia) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.setEmulatedMedia",
-                media.to_params(),
+                &media.to_params(),
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -132,10 +131,9 @@ impl JugglerPage {
     /// the override. Must be set before the page needs to observe it.
     pub async fn set_touch_override(&self, has_touch: Option<bool>) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 None,
-                "Browser.setTouchOverride",
-                crate::emulation::touch_override(self.browser_context_id.as_deref(), has_touch),
+                &crate::emulation::touch_override(self.browser_context_id.as_deref(), has_touch),
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -179,10 +177,9 @@ impl JugglerPage {
             ));
         }
         self.connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.setZoom",
-                serde_json::json!({"zoom": zoom}),
+                &crate::protocol::commands::SetZoom { zoom },
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;

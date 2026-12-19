@@ -221,28 +221,20 @@ impl InterceptedRequest {
                 "interception already decided".into(),
             ));
         }
-        let mut params = serde_json::json!({"requestId": self.request_id()});
-        if let Some(url) = &overrides.url {
-            params["url"] = Value::String(url.clone());
-        }
-        if let Some(method) = &overrides.method {
-            params["method"] = Value::String(method.clone());
-        }
-        if !overrides.headers.is_empty() {
-            params["headers"] = header_array(&overrides.headers);
-        }
-        if let Some(post_data) = &overrides.post_data {
-            use base64::Engine;
-            params["postData"] =
-                Value::String(base64::engine::general_purpose::STANDARD.encode(post_data));
-        }
+        use base64::Engine;
+        let command = commands::ResumeInterceptedRequest {
+            request_id: self.request_id().to_string(),
+            url: overrides.url.clone(),
+            method: overrides.method.clone(),
+            headers: (!overrides.headers.is_empty())
+                .then(|| commands::HttpHeader::from_pairs(&overrides.headers)),
+            post_data: overrides
+                .post_data
+                .as_ref()
+                .map(|body| base64::engine::general_purpose::STANDARD.encode(body)),
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Network.resumeInterceptedRequest",
-                params,
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }
@@ -256,23 +248,16 @@ impl InterceptedRequest {
         }
         use base64::Engine;
         let base64body = base64::engine::general_purpose::STANDARD.encode(&response.body);
-        let mut params = serde_json::json!({
-            "requestId": self.request_id(),
-            "status": response.status,
-            "statusText": status_text(response.status),
-            "headers": header_array(&response.headers),
-            "base64body": base64body,
-        });
-        if let Some(content_type) = &response.content_type {
-            params["contentType"] = Value::String(content_type.clone());
-        }
+        let command = commands::FulfillInterceptedRequest {
+            request_id: self.request_id().to_string(),
+            status: response.status,
+            status_text: status_text(response.status).to_string(),
+            headers: commands::HttpHeader::from_pairs(&response.headers),
+            base64body,
+            content_type: response.content_type.clone(),
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Network.fulfillInterceptedRequest",
-                params,
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }
@@ -290,10 +275,12 @@ impl InterceptedRequest {
             ));
         }
         self.connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Network.abortInterceptedRequest",
-                serde_json::json!({"requestId": self.request_id(), "errorCode": error_code}),
+                &commands::AbortInterceptedRequest {
+                    request_id: self.request_id().to_string(),
+                    error_code: error_code.to_string(),
+                },
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -355,10 +342,11 @@ pub(crate) async fn set_request_interception(
     // Playwright disables the cache while intercepting (a cached response
     // bypasses interception entirely).
     connection
-        .send_command(
+        .call(
             Some(session_id),
-            "Page.setCacheDisabled",
-            serde_json::json!({"cacheDisabled": enabled}),
+            &commands::SetPageCacheDisabled {
+                cache_disabled: enabled,
+            },
             DEFAULT_COMMAND_TIMEOUT,
         )
         .await?;
@@ -515,13 +503,6 @@ fn event_headers(value: Option<&Value>) -> HashMap<String, String> {
         }
     }
     headers
-}
-
-fn header_array(headers: &[(String, String)]) -> Value {
-    serde_json::json!(headers
-        .iter()
-        .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
-        .collect::<Vec<_>>())
 }
 
 fn str_field(params: &Value, key: &str) -> String {

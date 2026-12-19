@@ -10,7 +10,7 @@
 //!   color scheme, reduced motion, forced colors and contrast
 //!   (`Page.setEmulatedMedia`), like Playwright's `page.emulateMedia`.
 
-use serde_json::Value;
+use crate::protocol::commands::{SetEmulatedMedia, SetTouchOverride};
 
 /// Emulated media type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,40 +188,28 @@ impl EmulatedMedia {
         self
     }
 
-    /// Serializes into `Page.setEmulatedMedia` params.
-    pub(crate) fn to_params(self) -> Value {
-        let mut params = serde_json::json!({});
-        if let Some(media_type) = self.media_type {
-            params["type"] = Value::String(media_type.as_str().to_string());
+    /// Builds the `Page.setEmulatedMedia` command.
+    pub(crate) fn to_params(self) -> SetEmulatedMedia {
+        SetEmulatedMedia {
+            media_type: self.media_type.map(|v| v.as_str().to_string()),
+            color_scheme: self.color_scheme.map(|v| v.as_str().to_string()),
+            reduced_motion: self.reduced_motion.map(|v| v.as_str().to_string()),
+            forced_colors: self.forced_colors.map(|v| v.as_str().to_string()),
+            contrast: self.contrast.map(|v| v.as_str().to_string()),
         }
-        if let Some(color_scheme) = self.color_scheme {
-            params["colorScheme"] = Value::String(color_scheme.as_str().to_string());
-        }
-        if let Some(reduced_motion) = self.reduced_motion {
-            params["reducedMotion"] = Value::String(reduced_motion.as_str().to_string());
-        }
-        if let Some(forced_colors) = self.forced_colors {
-            params["forcedColors"] = Value::String(forced_colors.as_str().to_string());
-        }
-        if let Some(contrast) = self.contrast {
-            params["contrast"] = Value::String(contrast.as_str().to_string());
-        }
-        params
     }
 }
 
-/// `Browser.setTouchOverride` params.
-pub(crate) fn touch_override(browser_context_id: Option<&str>, has_touch: Option<bool>) -> Value {
-    let mut params = serde_json::json!({});
-    if let Some(id) = browser_context_id {
-        params["browserContextId"] = Value::String(id.to_string());
-    }
+/// `Browser.setTouchOverride` command.
+pub(crate) fn touch_override(
+    browser_context_id: Option<&str>,
+    has_touch: Option<bool>,
+) -> SetTouchOverride {
     // `null` clears the override; omitting keeps it unchanged.
-    params["hasTouch"] = match has_touch {
-        Some(has_touch) => Value::Bool(has_touch),
-        None => Value::Null,
-    };
-    params
+    SetTouchOverride {
+        browser_context_id: browser_context_id.map(str::to_string),
+        has_touch,
+    }
 }
 
 #[cfg(test)]
@@ -231,18 +219,18 @@ mod tests {
     #[test]
     fn builds_emulated_media_params() {
         let media = EmulatedMedia::dark_mode().with_media_type(MediaType::Print);
-        let params = media.to_params();
+        let params = serde_json::to_value(media.to_params()).unwrap();
         assert_eq!(params["type"], "print");
         assert_eq!(params["colorScheme"], "dark");
         assert!(params.get("reducedMotion").is_none());
 
-        let params = EmulatedMedia::default().to_params();
+        let params = serde_json::to_value(EmulatedMedia::default().to_params()).unwrap();
         assert!(params.as_object().unwrap().is_empty());
     }
 
     #[test]
     fn reset_sends_all_defaults() {
-        let params = EmulatedMedia::reset().to_params();
+        let params = serde_json::to_value(EmulatedMedia::reset().to_params()).unwrap();
         assert_eq!(params["type"], "");
         assert_eq!(params["colorScheme"], "no-preference");
         assert_eq!(params["reducedMotion"], "no-preference");
@@ -252,11 +240,11 @@ mod tests {
 
     #[test]
     fn builds_touch_override_params() {
-        let params = touch_override(Some("ctx-1"), Some(true));
+        let params = serde_json::to_value(touch_override(Some("ctx-1"), Some(true))).unwrap();
         assert_eq!(params["browserContextId"], "ctx-1");
         assert_eq!(params["hasTouch"], true);
 
-        let params = touch_override(None, None);
+        let params = serde_json::to_value(touch_override(None, None)).unwrap();
         assert!(params.get("browserContextId").is_none());
         assert!(params["hasTouch"].is_null());
     }
@@ -272,8 +260,17 @@ mod tests {
             .with_reduced_motion(ReducedMotion::Reduce)
             .with_forced_colors(ForcedColors::Active)
             .with_contrast(Contrast::More);
-        assert_eq!(custom.to_params()["reducedMotion"], "reduce");
-        assert_eq!(custom.to_params()["forcedColors"], "active");
-        assert_eq!(custom.to_params()["contrast"], "more");
+        assert_eq!(
+            serde_json::to_value(custom.to_params()).unwrap()["reducedMotion"],
+            "reduce"
+        );
+        assert_eq!(
+            serde_json::to_value(custom.to_params()).unwrap()["forcedColors"],
+            "active"
+        );
+        assert_eq!(
+            serde_json::to_value(custom.to_params()).unwrap()["contrast"],
+            "more"
+        );
     }
 }

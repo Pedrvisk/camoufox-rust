@@ -15,8 +15,9 @@
 //! # }
 //! ```
 //!
-//! Input dispatch, screencast, permissions and downloads are typed too.
-//! Methods without a struct here can still be sent untyped with
+//! Every command the crate sends has a struct here: input dispatch,
+//! screencast, permissions, downloads, cookies, interception, dialogs,
+//! bindings and workers included. Other methods can still be sent untyped with
 //! [`Connection::send_command`](crate::connection::Connection::send_command).
 
 use serde::de::DeserializeOwned;
@@ -734,6 +735,327 @@ pub struct ResponseBody {
 }
 command!(GetResponseBody, "Network.getResponseBody", ResponseBody);
 
+// -- Browser: cookies and cache ---------------------------------------------------
+
+/// A cookie as `Browser.getCookies` returns it and `Browser.setCookies`
+/// takes it.
+///
+/// Fields the protocol leaves out stay `None` and are not sent. Fields this
+/// struct does not name are kept in `extra`, so a cookie read from the
+/// browser can be written back unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cookie {
+    /// Cookie name.
+    pub name: String,
+    /// Cookie value.
+    pub value: String,
+    /// URL the cookie is set for (setCookies only; implies domain and path).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Domain (a leading dot matches subdomains).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    /// Path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Expiry as seconds since the Unix epoch; `-1` or `None` for a session cookie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<f64>,
+    /// Not readable from JavaScript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_only: Option<bool>,
+    /// Sent only over HTTPS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secure: Option<bool>,
+    /// `Strict`, `Lax` or `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_site: Option<String>,
+    /// Other fields the browser reported (`size`, `session`, ...).
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+impl Cookie {
+    /// A cookie for `url` (domain and path are derived by the browser).
+    pub fn for_url(
+        name: impl Into<String>,
+        value: impl Into<String>,
+        url: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+            url: Some(url.into()),
+            ..Self::default()
+        }
+    }
+
+    /// A cookie for `domain` and `path`.
+    pub fn for_domain(
+        name: impl Into<String>,
+        value: impl Into<String>,
+        domain: impl Into<String>,
+        path: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+            domain: Some(domain.into()),
+            path: Some(path.into()),
+            ..Self::default()
+        }
+    }
+}
+
+/// `Browser.getCookies`.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetCookies {
+    /// Context to read (default context when `None`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_context_id: Option<String>,
+}
+
+/// `Browser.getCookies` result.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Cookies {
+    /// Every cookie in the context.
+    #[serde(default)]
+    pub cookies: Vec<Cookie>,
+}
+command!(GetCookies, "Browser.getCookies", Cookies);
+
+/// `Browser.setCookies`.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetCookies {
+    /// Context to write (default context when `None`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_context_id: Option<String>,
+    /// Cookies to add or replace.
+    pub cookies: Vec<Cookie>,
+}
+command!(SetCookies, "Browser.setCookies", Empty);
+
+/// `Browser.clearCookies`.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearCookies {
+    /// Context to clear (default context when `None`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_context_id: Option<String>,
+}
+command!(ClearCookies, "Browser.clearCookies", Empty);
+
+/// `Browser.clearCache`.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ClearCache {}
+command!(ClearCache, "Browser.clearCache", Empty);
+
+/// `Browser.setCacheDisabled`.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetCacheDisabled {
+    /// Context (default context when `None`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_context_id: Option<String>,
+    /// Bypass the HTTP cache.
+    pub cache_disabled: bool,
+}
+command!(SetCacheDisabled, "Browser.setCacheDisabled", Empty);
+
+/// `Browser.setTouchOverride`.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetTouchOverride {
+    /// Context (default context when `None`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_context_id: Option<String>,
+    /// Touch support; sent as `null` when `None`, which clears the override.
+    pub has_touch: Option<bool>,
+}
+command!(SetTouchOverride, "Browser.setTouchOverride", Empty);
+
+// -- Page: scripts, bindings, dialogs, workers, media -------------------------------
+
+/// One entry of [`SetInitScripts`].
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitScript {
+    /// JavaScript run before any page script.
+    pub script: String,
+    /// Isolated world to run in (the main world when `None`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub world_name: Option<String>,
+}
+
+/// `Page.setInitScripts` (replaces the page's init scripts).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SetInitScripts {
+    /// The scripts, in order.
+    pub scripts: Vec<InitScript>,
+}
+command!(SetInitScripts, "Page.setInitScripts", Empty);
+
+/// `Page.addBinding`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddBinding {
+    /// Isolated world to install into (the main world when `None`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub world_name: Option<String>,
+    /// Name of the `window.<name>` function.
+    pub name: String,
+    /// Script run after the function is installed (may be empty).
+    pub script: String,
+}
+command!(AddBinding, "Page.addBinding", Empty);
+
+/// `Page.handleDialog`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandleDialog {
+    /// Dialog from `Page.dialogOpened`.
+    pub dialog_id: String,
+    /// Accept (OK) or dismiss (Cancel).
+    pub accept: bool,
+    /// Text typed into a `prompt()` before accepting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_text: Option<String>,
+}
+command!(HandleDialog, "Page.handleDialog", Empty);
+
+/// `Page.setInterceptFileChooserDialog`.
+#[derive(Debug, Clone, Serialize)]
+pub struct SetInterceptFileChooserDialog {
+    /// Surface file choosers as events instead of opening the OS dialog.
+    pub enabled: bool,
+}
+command!(
+    SetInterceptFileChooserDialog,
+    "Page.setInterceptFileChooserDialog",
+    Empty
+);
+
+/// `Page.sendMessageToWorker`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendMessageToWorker {
+    /// Frame that owns the worker.
+    pub frame_id: String,
+    /// Worker from `Page.workerCreated`.
+    pub worker_id: String,
+    /// Payload (conventionally a JSON string).
+    pub message: String,
+}
+command!(SendMessageToWorker, "Page.sendMessageToWorker", Empty);
+
+/// `Page.setEmulatedMedia`. Each `None` field is left unchanged.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetEmulatedMedia {
+    /// `screen`, `print` or `""` (reset).
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    /// `light`, `dark` or `no-preference`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_scheme: Option<String>,
+    /// `reduce` or `no-preference`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reduced_motion: Option<String>,
+    /// `active` or `none`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forced_colors: Option<String>,
+    /// `more`, `less`, `custom` or `no-preference`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contrast: Option<String>,
+}
+command!(SetEmulatedMedia, "Page.setEmulatedMedia", Empty);
+
+/// `Page.setZoom`.
+#[derive(Debug, Clone, Serialize)]
+pub struct SetZoom {
+    /// Zoom factor (0.3 to 5).
+    pub zoom: f64,
+}
+command!(SetZoom, "Page.setZoom", Empty);
+
+/// `Page.setCacheDisabled` (page-level; used while intercepting).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetPageCacheDisabled {
+    /// Bypass the HTTP cache for this page.
+    pub cache_disabled: bool,
+}
+command!(SetPageCacheDisabled, "Page.setCacheDisabled", Empty);
+
+// -- Network: interception -----------------------------------------------------------
+
+/// `Network.resumeInterceptedRequest`. `None` fields keep the original.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeInterceptedRequest {
+    /// Paused request.
+    pub request_id: String,
+    /// Replacement URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Replacement method.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// Replacement headers (the whole list).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headers: Option<Vec<HttpHeader>>,
+    /// Replacement body, base64-encoded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub post_data: Option<String>,
+}
+command!(
+    ResumeInterceptedRequest,
+    "Network.resumeInterceptedRequest",
+    Empty
+);
+
+/// `Network.fulfillInterceptedRequest`.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FulfillInterceptedRequest {
+    /// Paused request.
+    pub request_id: String,
+    /// HTTP status code.
+    pub status: u16,
+    /// Reason phrase (`OK`, `Not Found`, ...).
+    pub status_text: String,
+    /// Response headers.
+    pub headers: Vec<HttpHeader>,
+    /// Body, base64-encoded.
+    pub base64body: String,
+    /// `Content-Type` shortcut.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+}
+command!(
+    FulfillInterceptedRequest,
+    "Network.fulfillInterceptedRequest",
+    Empty
+);
+
+/// `Network.abortInterceptedRequest`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AbortInterceptedRequest {
+    /// Paused request.
+    pub request_id: String,
+    /// Firefox error code, e.g. `NS_ERROR_FAILURE` or `NS_ERROR_ABORT`.
+    pub error_code: String,
+}
+command!(
+    AbortInterceptedRequest,
+    "Network.abortInterceptedRequest",
+    Empty
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -914,5 +1236,128 @@ mod tests {
         let body: ResponseBody =
             serde_json::from_value(json!({"base64body": "aGk=", "evicted": false})).unwrap();
         assert_eq!(body.base64body, "aGk=");
+    }
+
+    #[test]
+    fn cookie_round_trips_unknown_fields() {
+        let raw = json!({
+            "name": "sid", "value": "1", "domain": ".example.com", "path": "/",
+            "expires": -1.0, "size": 4, "httpOnly": true, "secure": false,
+            "session": true, "sameSite": "Lax"
+        });
+        let cookie: Cookie = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(cookie.http_only, Some(true));
+        assert_eq!(cookie.extra["size"], 4);
+        assert_eq!(serde_json::to_value(&cookie).unwrap(), raw);
+        assert_eq!(
+            serde_json::to_value(Cookie::for_url("a", "b", "https://x.test/")).unwrap(),
+            json!({"name": "a", "value": "b", "url": "https://x.test/"})
+        );
+        assert_eq!(
+            serde_json::to_value(SetCookies {
+                browser_context_id: Some("ctx".into()),
+                cookies: vec![Cookie::for_domain("a", "b", "x.test", "/")],
+            })
+            .unwrap(),
+            json!({"browserContextId": "ctx", "cookies": [{"name": "a", "value": "b", "domain": "x.test", "path": "/"}]})
+        );
+        assert_eq!(
+            serde_json::to_value(GetCookies::default()).unwrap(),
+            json!({})
+        );
+    }
+
+    #[test]
+    fn interception_commands_wire_shape() {
+        assert_eq!(
+            serde_json::to_value(ResumeInterceptedRequest {
+                request_id: "r1".into(),
+                method: Some("POST".into()),
+                ..Default::default()
+            })
+            .unwrap(),
+            json!({"requestId": "r1", "method": "POST"})
+        );
+        assert_eq!(
+            serde_json::to_value(FulfillInterceptedRequest {
+                request_id: "r1".into(),
+                status: 404,
+                status_text: "Not Found".into(),
+                headers: vec![],
+                base64body: String::new(),
+                content_type: None,
+            })
+            .unwrap(),
+            json!({"requestId": "r1", "status": 404, "statusText": "Not Found", "headers": [], "base64body": ""})
+        );
+        assert_eq!(
+            serde_json::to_value(AbortInterceptedRequest {
+                request_id: "r1".into(),
+                error_code: "NS_ERROR_ABORT".into(),
+            })
+            .unwrap(),
+            json!({"requestId": "r1", "errorCode": "NS_ERROR_ABORT"})
+        );
+    }
+
+    #[test]
+    fn page_commands_wire_shape() {
+        assert_eq!(
+            serde_json::to_value(HandleDialog {
+                dialog_id: "d1".into(),
+                accept: true,
+                prompt_text: Some("hi".into()),
+            })
+            .unwrap(),
+            json!({"dialogId": "d1", "accept": true, "promptText": "hi"})
+        );
+        assert_eq!(
+            serde_json::to_value(AddBinding {
+                world_name: None,
+                name: "ping".into(),
+                script: String::new(),
+            })
+            .unwrap(),
+            json!({"name": "ping", "script": ""})
+        );
+        assert_eq!(
+            serde_json::to_value(SendMessageToWorker {
+                frame_id: "f".into(),
+                worker_id: "w".into(),
+                message: "{}".into(),
+            })
+            .unwrap(),
+            json!({"frameId": "f", "workerId": "w", "message": "{}"})
+        );
+        assert_eq!(
+            serde_json::to_value(SetInitScripts {
+                scripts: vec![InitScript {
+                    script: "1".into(),
+                    world_name: None,
+                }],
+            })
+            .unwrap(),
+            json!({"scripts": [{"script": "1"}]})
+        );
+        assert_eq!(
+            serde_json::to_value(SetTouchOverride::default()).unwrap(),
+            json!({"hasTouch": null})
+        );
+        assert_eq!(
+            serde_json::to_value(SetEmulatedMedia {
+                media_type: Some("print".into()),
+                ..Default::default()
+            })
+            .unwrap(),
+            json!({"type": "print"})
+        );
+        assert_eq!(
+            serde_json::to_value(SetCacheDisabled {
+                browser_context_id: None,
+                cache_disabled: true,
+            })
+            .unwrap(),
+            json!({"cacheDisabled": true})
+        );
     }
 }

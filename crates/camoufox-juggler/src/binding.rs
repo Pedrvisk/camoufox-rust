@@ -26,12 +26,16 @@ pub struct BindingCall {
 /// `window.<name>` function is installed — use it for wrappers (e.g. a
 /// promise-based API around the one-shot native callback). Empty for the
 /// bare function.
-pub(crate) fn add_binding(world_name: Option<&str>, name: &str, script: &str) -> Value {
-    let mut params = serde_json::json!({"name": name, "script": script});
-    if let Some(world_name) = world_name {
-        params["worldName"] = Value::String(world_name.to_string());
+pub(crate) fn add_binding(
+    world_name: Option<&str>,
+    name: &str,
+    script: &str,
+) -> crate::protocol::commands::AddBinding {
+    crate::protocol::commands::AddBinding {
+        world_name: world_name.map(str::to_string),
+        name: name.to_string(),
+        script: script.to_string(),
     }
-    params
 }
 
 /// Decodes a `Page.bindingCalled` payload.
@@ -74,12 +78,13 @@ mod tests {
 
     #[test]
     fn builds_add_binding_params() {
-        let params = add_binding(None, "hello", "");
+        let params = serde_json::to_value(add_binding(None, "hello", "")).unwrap();
         assert_eq!(params["name"], "hello");
         assert_eq!(params["script"], "");
         assert!(params.get("worldName").is_none());
 
-        let params = add_binding(Some("utility"), "hello", "wrapper()");
+        let params =
+            serde_json::to_value(add_binding(Some("utility"), "hello", "wrapper()")).unwrap();
         assert_eq!(params["worldName"], "utility");
         assert_eq!(params["script"], "wrapper()");
     }

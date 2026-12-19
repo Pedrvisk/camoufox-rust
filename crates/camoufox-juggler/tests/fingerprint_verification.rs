@@ -156,6 +156,22 @@ async fn persistent_profile_and_session_roundtrip() {
             .iter()
             .any(|c| c.get("name").and_then(|v| v.as_str()) == Some("camoufox-test"));
         assert!(survived, "cookie did not survive the profile restart");
+
+        // Typed API: read it back, add one, then clear them all.
+        let typed = page.cookie_list().await.expect("cookie_list");
+        assert!(typed.iter().any(|c| c.name == "camoufox-test"));
+        page.add_cookies(&[camoufox_juggler::protocol::commands::Cookie::for_domain(
+            "typed",
+            "1",
+            "example.com",
+            "/",
+        )])
+        .await
+        .expect("add_cookies");
+        let typed = page.cookie_list().await.expect("cookie_list 2");
+        assert!(typed.iter().any(|c| c.name == "typed" && c.value == "1"));
+        page.clear_cookies().await.expect("clear_cookies");
+        assert!(page.cookie_list().await.expect("cookie_list 3").is_empty());
         browser.close().await.expect("close 2");
     }
 }

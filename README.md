@@ -334,10 +334,11 @@ Implemented in this release:
 48. **More examples** — frames, drag & drop, input, offline, basic auth,
     interception, session state, screenshots, page and browser pools,
     persona metrics
+49. **Fully typed protocol** — cookies (`Cookie`, `cookie_list`,
+    `add_cookies`, `clear_cookies`), interception, dialogs, bindings,
+    workers, media, zoom and cache all go through `protocol::commands`
 
 Ideas for future releases:
 
-- Typed structs for the last untyped commands (cookies, interception,
-  dialogs, bindings, workers)
 - Record screencast frames to a video file
 - Per-persona proxy assignment, with proxies benched like personas

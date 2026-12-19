@@ -144,10 +144,14 @@ impl JugglerPage {
     /// Adds an init script evaluated before any page script.
     pub async fn add_init_script(&self, script: &str) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.setInitScripts",
-                serde_json::json!({"scripts": [{"script": script}]}),
+                &crate::protocol::commands::SetInitScripts {
+                    scripts: vec![crate::protocol::commands::InitScript {
+                        script: script.to_string(),
+                        world_name: None,
+                    }],
+                },
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -227,10 +231,9 @@ impl JugglerPage {
         script: &str,
     ) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.addBinding",
-                crate::binding::add_binding(world_name, name, script),
+                &crate::binding::add_binding(world_name, name, script),
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;

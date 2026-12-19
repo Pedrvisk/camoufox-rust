@@ -572,7 +572,9 @@ the best pass rate. Notes:
   `pre_exec` hook) and Windows (the pipes are handed over as CRT fds 3/4
   through `STARTUPINFO.lpReserved2`, the same mechanism Node/libuv uses).
 - Typed commands live in `protocol::commands` (send them with
-  `Connection::call`); events decode through `protocol::events`.
+  `Connection::call`); events decode through `protocol::events`. Every
+  command the crate sends is typed; `Connection::send_command` remains for
+  methods not covered.
 - Set `RUST_LOG=camoufox_juggler=debug` (or `trace` for every protocol
   command) to follow what a browser and its pages do.
 

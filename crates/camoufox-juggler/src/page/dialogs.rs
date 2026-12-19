@@ -89,17 +89,13 @@ impl JugglerPage {
         accept: bool,
         prompt_text: Option<&str>,
     ) -> Result<()> {
-        let mut params = serde_json::json!({"dialogId": dialog_id, "accept": accept});
-        if let Some(text) = prompt_text {
-            params["promptText"] = Value::String(text.to_string());
-        }
+        let command = crate::protocol::commands::HandleDialog {
+            dialog_id: dialog_id.to_string(),
+            accept,
+            prompt_text: prompt_text.map(str::to_string),
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.handleDialog",
-                params,
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }
@@ -111,10 +107,9 @@ impl JugglerPage {
     /// collect them with [`JugglerPage::wait_for_file_chooser`].
     pub async fn set_intercept_file_chooser(&self, enabled: bool) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.setInterceptFileChooserDialog",
-                serde_json::json!({"enabled": enabled}),
+                &crate::protocol::commands::SetInterceptFileChooserDialog { enabled },
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -187,14 +182,13 @@ impl JugglerPage {
             .map(|worker| worker.frame_id.clone())
             .ok_or_else(|| JugglerError::Protocol(format!("unknown worker '{worker_id}'")))?;
         self.connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.sendMessageToWorker",
-                serde_json::json!({
-                    "frameId": frame_id,
-                    "workerId": worker_id,
-                    "message": message,
-                }),
+                &crate::protocol::commands::SendMessageToWorker {
+                    frame_id,
+                    worker_id: worker_id.to_string(),
+                    message: message.to_string(),
+                },
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;

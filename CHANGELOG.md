@@ -114,6 +114,17 @@ workspace.
   `ScreencastFrameAck`), permissions (`GrantPermissions`,
   `ResetPermissions`) and downloads (`SetDownloadOptions`,
   `CancelDownload`).
+- Typed structs for every remaining command: cookies (`GetCookies`,
+  `SetCookies`, `ClearCookies` and a `Cookie` struct that keeps unknown
+  fields), interception (`ResumeInterceptedRequest`,
+  `FulfillInterceptedRequest`, `AbortInterceptedRequest`), dialogs
+  (`HandleDialog`, `SetInterceptFileChooserDialog`), bindings and init
+  scripts (`AddBinding`, `SetInitScripts`), workers
+  (`SendMessageToWorker`), `SetEmulatedMedia`, `SetZoom`,
+  `SetTouchOverride`, `ClearCache`, `SetCacheDisabled` and
+  `SetPageCacheDisabled`. The crate no longer sends any untyped command.
+- `JugglerPage::cookie_list`, `add_cookies` and `clear_cookies` (typed
+  cookies; `cookies`/`set_cookies` still take raw JSON).
 - Examples: `frames`, `drag_and_drop`, `keyboard_mouse`, `offline`,
   `basic_auth`, `intercept`, `session_state`, `screenshot`, `page_pool`,
   `browser_pool`, `persona_metrics`.
