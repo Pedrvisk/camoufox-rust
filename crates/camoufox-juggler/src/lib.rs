@@ -90,6 +90,7 @@ pub mod protocol;
 pub mod screencast;
 pub mod transport;
 pub mod verify;
+pub mod video;
 pub mod worker;
 
 pub use binding::{BindingCall, BindingCalls};
@@ -126,4 +127,5 @@ pub use pool::{PagePool, PoolOptions, PooledPage};
 pub use protocol::commands::{Cookie, HttpCredentials, OnlineOverride};
 pub use screencast::{ScreencastFrame, ScreencastFrames};
 pub use verify::{verify_fingerprint, SurfaceCheck, VerificationReport};
+pub use video::{VideoOptions, VideoRecording, VideoSummary, VideoWriter};
 pub use worker::{WorkerEvent, WorkerEvents, WorkerInfo};

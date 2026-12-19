@@ -127,6 +127,12 @@ workspace.
   (`SendMessageToWorker`), `SetEmulatedMedia`, `SetZoom`,
   `SetTouchOverride`, `ClearCache`, `SetCacheDisabled` and
   `SetPageCacheDisabled`. The crate no longer sends any untyped command.
+- Video recording: `JugglerPage::record_video(path, VideoOptions)` returns a
+  `VideoRecording`; `stop()` closes the file and returns a `VideoSummary`
+  (frames, captured frames, duration, size). `.avi` is written natively
+  as Motion-JPEG; other extensions are encoded by `ffmpeg`. Frames are
+  placed by timestamp so playback runs in real time. `VideoWriter` is
+  the encoder on its own. New example `record_video`.
 - `JugglerPage::cookie_list`, `add_cookies` and `clear_cookies` (typed
   cookies; `cookies`/`set_cookies` still take raw JSON).
 - Examples: `frames`, `drag_and_drop`, `keyboard_mouse`, `offline`,

@@ -93,6 +93,10 @@ name = "proxy_rotation"
 path = "proxy_rotation.rs"
 
 [[example]]
+name = "record_video"
+path = "record_video.rs"
+
+[[example]]
 name = "resilient_scrape"
 path = "resilient_scrape.rs"
 

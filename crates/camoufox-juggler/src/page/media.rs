@@ -91,6 +91,44 @@ impl JugglerPage {
         Ok(())
     }
 
+    /// Records the page to a video file until [`VideoRecording::stop`].
+    ///
+    /// `.avi` files are written natively as Motion-JPEG; other extensions
+    /// (`.mp4`, `.webm`, ...) need `ffmpeg`. See [`crate::video`].
+    ///
+    /// [`VideoRecording::stop`]: crate::video::VideoRecording::stop
+    pub async fn record_video(
+        &self,
+        path: impl AsRef<std::path::Path>,
+        options: crate::video::VideoOptions,
+    ) -> Result<crate::video::VideoRecording> {
+        let mut writer = crate::video::VideoWriter::create(path, &options)?;
+        let mut frames = self.screencast_frames();
+        self.start_screencast(options.width, options.height, options.quality)
+            .await?;
+        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    frame = frames.next() => match frame {
+                        Some(frame) => writer.push(&frame)?,
+                        None => break,
+                    },
+                    _ = &mut stop_rx => break,
+                }
+            }
+            tokio::task::spawn_blocking(move || writer.finish())
+                .await
+                .map_err(|e| JugglerError::Io(format!("video task: {e}")))?
+        });
+        Ok(crate::video::VideoRecording {
+            connection: self.connection.clone(),
+            session_id: self.session_id.clone(),
+            stop: Some(stop_tx),
+            task,
+        })
+    }
+
     /// Stops the screencast.
     pub async fn stop_screencast(&self) -> Result<()> {
         self.connection

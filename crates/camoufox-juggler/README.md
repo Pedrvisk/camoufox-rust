@@ -330,6 +330,29 @@ while let Some(frame) = frames.next().await {
 page.stop_screencast().await?;
 ```
 
+### Recording a video
+
+`page.record_video(path, options)` starts the screencast and writes every
+frame to a file until `stop()`. Frames are placed by their timestamps, so
+a still page repeats the last frame and the video plays in real time.
+
+```rust
+use camoufox_juggler::VideoOptions;
+
+let recording = page
+    .record_video("session.avi", VideoOptions::default().with_fps(15))
+    .await?;
+page.goto("https://example.com").await?;
+let video = recording.stop().await?;
+println!("{} frames, {:?}", video.frames, video.duration);
+```
+
+- `.avi` is written by the crate itself (Motion-JPEG, no extra tools).
+- `.mp4`, `.webm`, `.mkv` or `.gif` are encoded by `ffmpeg`, which must be
+  on `PATH` (or set `VideoOptions::with_ffmpeg`).
+- `VideoWriter` is the encoder on its own, for frames you collect from
+  `screencast_frames()` yourself.
+
 ## File chooser interception
 
 ```rust

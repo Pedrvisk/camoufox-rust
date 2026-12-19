@@ -25,7 +25,7 @@ crates.io):
 | [`camoufox-geoip`](crates/camoufox-geoip/README.md) | Public IP (proxy-aware) and MaxMind geolocation | [README](crates/camoufox-geoip/README.md) · [docs.rs](https://docs.rs/camoufox-geoip) |
 | [`camoufox-webgl`](crates/camoufox-webgl/README.md) | Weighted WebGL fingerprint sampling from an embedded dataset | [README](crates/camoufox-webgl/README.md) · [docs.rs](https://docs.rs/camoufox-webgl) |
 | [`camoufox-virtdisplay`](crates/camoufox-virtdisplay/README.md) | Xvfb virtual displays (Linux) | [README](crates/camoufox-virtdisplay/README.md) · [docs.rs](https://docs.rs/camoufox-virtdisplay) |
-| [`examples`](examples) | 24 runnable programs (`cargo run --example <name>`), not published | [table below](#examples) |
+| [`examples`](examples) | 25 runnable programs (`cargo run --example <name>`), not published | [table below](#examples) |
 
 ## Quick start
 
@@ -83,6 +83,7 @@ back to a sensible default.
 | Getting started | [`screenshot`](examples/screenshot.rs) | PNG/JPEG screenshots, a mobile viewport, dark mode | `cargo run --example screenshot -- https://example.com` |
 | Getting started | [`keyboard_mouse`](examples/keyboard_mouse.rs) | clicking, select-all, typing, Enter and wheel scrolling | `cargo run --example keyboard_mouse` |
 | Getting started | [`frames`](examples/frames.rs) | finding an iframe's frame, locators and `evaluate` inside it | `cargo run --example frames` |
+| Getting started | [`record_video`](examples/record_video.rs) | recording a session to `.avi` (built in) or `.mp4`/`.webm` (with ffmpeg) | `cargo run --example record_video -- https://example.com session.avi` |
 | Getting started | [`drag_and_drop`](examples/drag_and_drop.rs) | `locator.drag_to` and `page.drag_and_drop_with` on a kanban board | `cargo run --example drag_and_drop` |
 | Network | [`proxy`](examples/proxy.rs) | `ProxyConfig::parse` with credentials, `geoip_auto()` | `cargo run --example proxy -- "http://user:pass@proxy.example:3128"` |
 | Network | [`basic_auth`](examples/basic_auth.rs) | `HttpCredentials` for a page behind HTTP basic auth | `cargo run --example basic_auth -- https://httpbin.org/basic-auth/user/pass user pass` |
@@ -337,8 +338,11 @@ Implemented in this release:
 49. **Fully typed protocol** — cookies (`Cookie`, `cookie_list`,
     `add_cookies`, `clear_cookies`), interception, dialogs, bindings,
     workers, media, zoom and cache all go through `protocol::commands`
+50. **Video recording** — `page.record_video(path, VideoOptions)` writes
+    the screencast to `.avi` (built-in Motion-JPEG writer) or, through
+    ffmpeg, to `.mp4`/`.webm`/`.gif`; `VideoWriter` encodes frames you
+    collect yourself
 
 Ideas for future releases:
 
-- Record screencast frames to a video file
 - Per-persona proxy assignment, with proxies benched like personas
