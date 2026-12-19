@@ -76,6 +76,7 @@ pub mod emulation;
 pub mod error;
 pub mod har;
 pub mod input;
+pub mod locator;
 pub mod network;
 pub mod orchestrator;
 pub mod page;
@@ -101,6 +102,7 @@ pub use emulation::{ColorScheme, Contrast, EmulatedMedia, ForcedColors, MediaTyp
 pub use error::{JugglerError, Result};
 pub use har::HarLog;
 pub use input::{KeyDescriptor, Modifiers, MouseButton, TouchEventType, TouchPoint};
+pub use locator::{ElementState, Locator, DEFAULT_LOCATOR_TIMEOUT};
 pub use network::{
     FulfillResponse, InterceptedRequest, NetworkEvent, NetworkEvents, NetworkRequest,
     NetworkRequestFailed, NetworkRequestFinished, NetworkResponseInfo, RouteOverrides,

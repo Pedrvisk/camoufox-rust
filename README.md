@@ -381,6 +381,38 @@ page.emulate_media(&EmulatedMedia::reset()).await?;
 page.set_touch_override(None).await?;
 ```
 
+### Selectors (auto-waiting locators)
+
+`page.locator(css)` returns a lazy handle that re-queries the page on every
+action and waits (default 30s) until the element is actionable: attached,
+visible, enabled and, for text input, editable. Actions use real input
+events (mouse at the element's center after scrolling it into view,
+`Page.insertText` for text).
+
+```rust
+use std::time::Duration;
+use camoufox_juggler::ElementState;
+
+page.locator("input[name=q]").fill("camoufox").await?;
+page.locator("button[type=submit]").click().await?;
+
+let results = page.locator(".result");
+println!("{} results", results.count().await?);
+println!("first: {}", results.first().inner_text().await?);
+println!("href: {:?}", results.nth(2).get_attribute("href").await?);
+
+page.wait_for_selector("#done").await?;
+page.locator(".spinner")
+    .with_timeout(Duration::from_secs(5))
+    .wait_for(ElementState::Hidden)
+    .await?;
+```
+
+Also available: `dblclick`, `hover`, `focus`, `type_text`, `press`,
+`text_content`, `input_value`, `is_visible`, `is_enabled` and `last()`.
+Selectors are CSS (`document.querySelectorAll`) and resolve in the main
+frame.
+
 ### DOM helpers
 
 ```rust
@@ -722,9 +754,9 @@ Items marked ✅ are done.
 
 #### 3. API and developer experience
 
-- **Selectors:** an auto-waiting API (`page.locator("button#ok").click()`,
-  `fill`, `wait_for_selector`, `text()`, `is_visible()`) instead of clicking
-  by coordinates.
+- ✅ **Selectors:** `page.locator(css)` with auto-waiting `click`, `fill`,
+  `hover`, `press`, `text_content`, `is_visible`… plus
+  `page.wait_for_selector`, instead of clicking by coordinates.
 - **Frames:** a frame/iframe API (`evaluate` only runs in the main frame
   today).
 - **Proxy:** a single `ProxyConfig::parse` built on the `url` crate,

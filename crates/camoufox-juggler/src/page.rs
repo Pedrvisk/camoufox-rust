@@ -1318,7 +1318,7 @@ impl JugglerPage {
 
     /// Evaluates an expression keeping the result as a remote object
     /// (`returnByValue: false`); returns the raw protocol result.
-    async fn evaluate_remote_object(&self, expression: &str) -> Result<Value> {
+    pub(crate) async fn evaluate_remote_object(&self, expression: &str) -> Result<Value> {
         let context = self.execution_context().await?;
         let result = self
             .connection
