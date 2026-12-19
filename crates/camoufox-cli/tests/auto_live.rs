@@ -257,7 +257,7 @@ fn auto_serve_runs_a_watched_script_on_schedule() {
     .unwrap();
 
     let log = data.path().join("serve.log");
-    let daemon = Daemon(
+    let mut daemon = Daemon(
         camoufox(data.path())
             .args(["serve", "--watch", watch.to_str().unwrap()])
             .stdout(std::fs::File::create(&log).unwrap())
@@ -271,6 +271,12 @@ fn auto_serve_runs_a_watched_script_on_schedule() {
     let run_id = loop {
         if let Some(id) = runs_with_status(data.path(), "cli_serve", "succeeded").pop() {
             break id;
+        }
+        if let Ok(Some(status)) = daemon.0.try_wait() {
+            panic!(
+                "auto serve exited ({status}):\n{}",
+                std::fs::read_to_string(&log).unwrap_or_default()
+            );
         }
         let failed = runs_with_status(data.path(), "cli_serve", "failed");
         assert!(

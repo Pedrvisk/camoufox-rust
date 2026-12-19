@@ -84,10 +84,11 @@ impl SqliteAutomationStore {
         }
         let conn =
             Connection::open(path).map_err(|e| err(&format!("open {}", path.display()), e))?;
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(|e| err("set WAL", e))?;
+        // The busy timeout first: switching to WAL needs a lock, and another
+        // process (`auto serve` next to `auto history`) may be writing.
         conn.busy_timeout(std::time::Duration::from_secs(10))
             .map_err(|e| err("busy timeout", e))?;
+        set_wal(&conn).map_err(|e| err("set WAL", e))?;
         restrict_permissions(path);
         Self::init(conn)
     }
@@ -532,11 +533,73 @@ fn row_artifact(r: &rusqlite::Row<'_>) -> rusqlite::Result<Artifact> {
     })
 }
 
+/// Turns on WAL unless it is on already. Changing the journal mode can
+/// answer "busy" at once, without waiting for the busy timeout, when another
+/// process holds the file, so that case is retried for a while.
+fn set_wal(conn: &Connection) -> rusqlite::Result<()> {
+    let mut tries = 0;
+    loop {
+        let result = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))
+            .and_then(|mode| {
+                if mode.eq_ignore_ascii_case("wal") {
+                    Ok(())
+                } else {
+                    conn.pragma_update(None, "journal_mode", "WAL")
+                }
+            });
+        match result {
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == rusqlite::ErrorCode::DatabaseBusy && tries < 200 =>
+            {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            other => return other,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::AutomationConfig;
     use crate::model::Trigger;
+
+    #[test]
+    fn opens_while_another_connection_writes() {
+        // `auto history` next to a running `auto serve`: opening the store
+        // waits for the writer instead of failing with "database is locked".
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("automation.db");
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = std::thread::spawn({
+            let (path, stop) = (path.clone(), stop.clone());
+            move || {
+                let store = SqliteAutomationStore::open(&path).unwrap();
+                let mut n = 0;
+                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    let conn = store.conn.lock().unwrap();
+                    conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+                    conn.execute(
+                        "INSERT OR REPLACE INTO script_state (automation_id, key, value) VALUES ('a', 'k', ?1)",
+                        [n.to_string()],
+                    )
+                    .unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    conn.execute_batch("COMMIT").unwrap();
+                    drop(conn);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    n += 1;
+                }
+            }
+        });
+        for _ in 0..50 {
+            SqliteAutomationStore::open(&path).unwrap();
+        }
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        writer.join().unwrap();
+    }
 
     #[test]
     fn timestamps_keep_the_stored_text_format() {
