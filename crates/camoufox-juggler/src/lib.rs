@@ -88,7 +88,7 @@ pub mod verify;
 pub mod worker;
 
 pub use binding::{BindingCall, BindingCalls};
-pub use browser::JugglerBrowser;
+pub use browser::{JugglerBrowser, PopupEvents};
 pub use cloudflare::{ChallengeKind, CloudflareOptions, CloudflareOutcome};
 pub use connection::{Connection, DEFAULT_COMMAND_TIMEOUT};
 pub use console::{ConsoleEvents, ConsoleLevel, ConsoleMessage};

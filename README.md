@@ -282,6 +282,16 @@ while let Some(event) = downloads.next().await {
 browser.set_download_options(Some(&DownloadBehavior::Cancel)).await?;
 ```
 
+### Popups
+
+```rust
+let mut popups = browser.popup_events();
+page.evaluate("window.open('https://example.com')").await?;
+if let Some(popup) = popups.next().await {
+    println!("popup opened: {:?}", popup.url());
+}
+```
+
 ### WebSocket injection
 
 ```rust
@@ -493,6 +503,9 @@ Firefox ignores credentials in `--proxy-server`. Two native paths make
   (`camoufox::proxyauth`) configures the proxy through `proxy.onRequest` and
   answers the auth challenge through `webRequest.onAuthRequired`. No external
   driver needed.
+  The extension is written inside the launch's profile directory with
+  owner-only permissions (`0700`/`0600` on Unix), so the credentials are
+  removed together with temporary profiles.
 
 ## Environment
 
@@ -670,69 +683,71 @@ Ideas for future releases:
 - HTTP basic auth credentials (`Browser.setHTTPCredentials`)
 - Online/offline emulation (`Browser.setOnlineOverride`)
 
-### Plano de melhorias
+### Improvement plan
 
-Levantado na revisão de código de dezembro de 2026, em ordem de valor por
-esforço. Os itens marcados com ✅ já foram feitos.
+Drawn up in the December 2026 code review, ordered by value for effort.
+Items marked ✅ are done.
 
-#### 1. Ganhos rápidos (alto valor, pouco esforço)
+#### 1. Quick wins (high value, low effort)
 
-- ✅ **Dependências:** `cargo update` + `zip` 9, `quick-xml` 0.42, `rusqlite`
-  0.44, `maxminddb` 0.34 e `indicatif` 0.18. O `cargo audit` agora roda no
-  CI. Os alertas ignorados ficam em `.cargo/audit.toml`, cada um com a sua
-  justificativa: `rsa` vem do `sqlx` mysql e ainda não tem correção, e o
-  `zip` 2.x vem do `veilus-fingerprint-data`, que só lê os próprios dados
-  embutidos.
-- ✅ **MSRV real:** Rust 1.89, com um job de CI nessa versão.
-- ✅ **`camoufox-store` enxuto:** só `sqlite` como feature padrão. A CLI
-  continua com todos os backends.
-- ✅ **Docs do transporte Windows** corrigidas (`STARTUPINFO.lpReserved2`, não
+- ✅ **Dependencies:** `cargo update` plus `zip` 9, `quick-xml` 0.42,
+  `rusqlite` 0.44, `maxminddb` 0.34 and `indicatif` 0.18. `cargo audit` now
+  runs in CI. Ignored advisories live in `.cargo/audit.toml`, each with its
+  reason: `rsa` comes from the `sqlx` mysql driver and has no fix yet, and
+  `zip` 2.x comes from `veilus-fingerprint-data`, which only reads its own
+  embedded data.
+- ✅ **Real MSRV:** Rust 1.89, with a CI job on that version.
+- ✅ **Lean `camoufox-store`:** only `sqlite` is a default feature. The CLI
+  still ships every backend.
+- ✅ **Windows transport docs** fixed (`STARTUPINFO.lpReserved2`, not
   `PW_PIPE_*`).
-- ✅ **Testes de integração** com `#[ignore]` (sem "falso verde") e um
-  workflow noturno que roda `camoufox fetch` + `cargo test -- --ignored`.
+- ✅ **Integration tests** are `#[ignore]`d (no more false green), with a
+  nightly workflow that runs `camoufox fetch` + `cargo test -- --ignored`.
 
-#### 2. Robustez
+#### 2. Robustness
 
-- **Instalação atômica:** baixar e extrair em staging e depois fazer
-  `rename`. Gravar direto em disco, sem guardar o zip em memória, e não
-  repetir tentativas em erros 4xx.
-- **Credenciais do proxy:** tirar do `background.js` em texto puro em
-  `addons/` e gravar com permissão 0600 dentro do perfil temporário.
-- **GeoIP com SOCKS:** habilitar a feature `socks` do reqwest.
-- **Popups:** expor `popup_events()`/`pages()` em vez de descartar os
-  `attachedToTarget` de outros targets.
-- **SQLite e GeoIP:** usar `spawn_blocking` no SQLite e cachear o leitor
-  do GeoIP (hoje o `.mmdb` é relido a cada launch).
+- ✅ **Atomic install:** the release is downloaded and extracted into a
+  staging directory and swapped in with `rename` (the old install is kept
+  on failure; addons and the GeoIP database carry over). Downloads stream
+  straight to disk and 4xx errors are no longer retried.
+- ✅ **Proxy credentials:** the proxy-auth extension lives inside the
+  launch's profile with `0600` files instead of plaintext in the shared
+  `addons/` directory.
+- ✅ **GeoIP over SOCKS:** reqwest's `socks` feature is enabled.
+- ✅ **Popups:** `browser.popup_events()` yields pages opened by content
+  (`window.open`, `target=_blank`) instead of dropping their attach events.
+- ✅ **SQLite and GeoIP:** SQLite runs on `spawn_blocking` (profile saves are
+  a single transaction) and the GeoIP reader is cached instead of re-reading
+  the `.mmdb` on every launch.
 
-#### 3. API e experiência de uso
+#### 3. API and developer experience
 
-- **Seletores:** API com auto-wait (`page.locator("button#ok").click()`,
-  `fill`, `wait_for_selector`, `text()`, `is_visible()`) em vez de
-  clique por coordenada.
-- **Frames:** API de frames/iframes (`evaluate` hoje só roda no frame
-  principal).
-- **Proxy:** um único `ProxyConfig::parse` usando o crate `url`, no lugar
-  dos cinco parsers atuais.
-- **`LaunchOptions`:** um builder, já que a struct tem mais de 30 campos.
-- **`examples/`:** exemplos executáveis para scraping, proxy autenticado,
-  orquestrador, HAR e Cloudflare.
+- **Selectors:** an auto-waiting API (`page.locator("button#ok").click()`,
+  `fill`, `wait_for_selector`, `text()`, `is_visible()`) instead of clicking
+  by coordinates.
+- **Frames:** a frame/iframe API (`evaluate` only runs in the main frame
+  today).
+- **Proxy:** a single `ProxyConfig::parse` built on the `url` crate,
+  replacing the five current parsers.
+- **`LaunchOptions`:** a builder, since the struct has more than 30 fields.
+- **`examples/`:** runnable examples for scraping, authenticated proxies,
+  the orchestrator, HAR and Cloudflare.
 
-#### 4. Arquitetura
+#### 4. Architecture
 
-- **`page.rs`:** dividir em módulos (navegação, runtime, DOM, rede,
-  mídia).
-- **Protocolo tipado:** structs serde para parâmetros e respostas em vez de
+- **`page.rs`:** split into modules (navigation, runtime, DOM, network,
+  media).
+- **Typed protocol:** serde structs for params and results instead of
   `serde_json::Value`.
-- **Erros:** variantes com dados (método, código, timeout) em vez de
+- **Errors:** variants carrying data (method, code, timeout) instead of
   `String`.
-- **Logs:** `tracing` com spans por browser e página.
-- **Pipe no Unix:** `tokio::net::unix::pipe` no lugar de `tokio::fs::File`,
-  e busca do `\0` sem reprocessar o buffer.
+- **Logging:** `tracing` with per-browser and per-page spans.
+- **Unix pipe:** `tokio::net::unix::pipe` instead of `tokio::fs::File`, and
+  a `\0` scan that doesn't rescan the buffer.
 
-#### 5. Novas funcionalidades
+#### 5. New features
 
-- Pool de páginas e contextos reutilizáveis no orquestrador.
-- Health check e restart automático de browsers travados ou que crasharam.
-- Métricas por persona (taxa de bloqueio, desafios do Cloudflare).
-- Releases com binários da CLI (Linux, macOS, Windows) e publicação no
-  crates.io.
+- Reusable page/context pools in the orchestrator.
+- Health checks and automatic restart of hung or crashed browsers.
+- Per-persona metrics (block rate, Cloudflare challenges).
+- Release CLI binaries (Linux, macOS, Windows) and publish to crates.io.

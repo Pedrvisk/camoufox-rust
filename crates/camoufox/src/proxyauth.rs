@@ -89,12 +89,16 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Writes the proxy-auth extension into `<install_dir>/addons/` and returns
-/// its directory (ready to be added to the addon list).
+/// Writes the proxy-auth extension into `<parent>/camoufox-proxy-auth-<hash>/`
+/// and returns its directory (ready to be added to the addon list).
+///
+/// The extension embeds the proxy credentials, so `parent` should be the
+/// launch's profile directory (removed with temporary profiles). On Unix the
+/// directory is `0700` and its files `0600`.
 ///
 /// Credentials from `ProxyConfig.username`/`password` win over credentials
 /// embedded in the server URL.
-pub fn provision(proxy: ProxyConfig) -> Result<PathBuf> {
+pub fn provision(proxy: ProxyConfig, parent: &Path) -> Result<PathBuf> {
     let parsed = parse(&proxy.server)?;
     let (username, password) = match (proxy.username, proxy.password) {
         (Some(username), Some(password)) => (username, password),
@@ -113,9 +117,10 @@ pub fn provision(proxy: ProxyConfig) -> Result<PathBuf> {
         "{}|{}|{}|{}|{}",
         parsed.proxy_type, parsed.host, parsed.port, username, password
     );
-    let dir = camoufox_pkgman::install_dir()
-        .join("addons")
-        .join(format!("proxy-auth-{:016x}", fnv1a(fingerprint.as_bytes())));
+    let dir = parent.join(format!(
+        "camoufox-proxy-auth-{:016x}",
+        fnv1a(fingerprint.as_bytes())
+    ));
 
     write_extension(
         &dir,
@@ -138,7 +143,7 @@ fn write_extension(
     password: &str,
     bypass: Option<&str>,
 ) -> Result<()> {
-    std::fs::create_dir_all(dir)?;
+    create_private_dir(dir)?;
 
     let bypass_list: Vec<String> = bypass
         .map(|value| {
@@ -213,11 +218,43 @@ browser.webRequest.onAuthRequired.addListener((details, callback) => {{
         config_json = serde_json::to_string(&config)?
     );
 
-    std::fs::write(
-        dir.join("manifest.json"),
-        serde_json::to_string_pretty(&manifest)?,
+    write_private(
+        &dir.join("manifest.json"),
+        &serde_json::to_string_pretty(&manifest)?,
     )?;
-    std::fs::write(dir.join("background.js"), background)?;
+    write_private(&dir.join("background.js"), &background)?;
+    Ok(())
+}
+
+/// Creates `dir` readable by the owner only (`0700` on Unix).
+fn create_private_dir(dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Writes `contents` to `path` readable by the owner only (`0600` on Unix).
+fn write_private(path: &Path, contents: &str) -> Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        // An existing file keeps its old mode with `open`; tighten it.
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(contents.as_bytes())?;
     Ok(())
 }
 
@@ -295,6 +332,31 @@ mod tests {
             config["bypass"],
             serde_json::json!(["localhost", "127.0.0.1"])
         );
+    }
+
+    #[test]
+    fn provision_writes_inside_parent_with_private_permissions() {
+        let profile = tempfile::tempdir().unwrap();
+        let dir = provision(
+            ProxyConfig {
+                server: "http://u:p@proxy.example.com:3128".into(),
+                username: None,
+                password: None,
+                bypass: None,
+            },
+            profile.path(),
+        )
+        .unwrap();
+        assert!(dir.starts_with(profile.path()));
+        assert!(dir.join("background.js").is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&dir), 0o700);
+            assert_eq!(mode(&dir.join("background.js")), 0o600);
+            assert_eq!(mode(&dir.join("manifest.json")), 0o600);
+        }
     }
 
     #[test]

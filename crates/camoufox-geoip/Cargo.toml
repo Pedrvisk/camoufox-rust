@@ -20,3 +20,6 @@ reqwest.workspace = true
 serde_json.workspace = true
 maxminddb.workspace = true
 log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

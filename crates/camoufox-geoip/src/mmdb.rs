@@ -1,6 +1,8 @@
 //! MaxMind GeoLite2-City database management and geolocation lookup.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use camoufox_core::error::{CamoufoxError, Result};
 use camoufox_core::locale::{from_region, Geolocation};
@@ -13,6 +15,43 @@ pub const MMDB_REPO: &str = "P3TERX/GeoLite.mmdb";
 /// Path of the GeoLite2-City database inside the install directory.
 pub fn mmdb_path() -> PathBuf {
     camoufox_pkgman::install_dir().join("GeoLite2-City.mmdb")
+}
+
+type Reader = maxminddb::Reader<Vec<u8>>;
+
+/// The open database, keyed by path and modification time so a re-download
+/// (or a relocated install dir) is picked up on the next lookup.
+static READER_CACHE: Mutex<Option<CachedReader>> = Mutex::new(None);
+
+/// (database path, its modification time, the open reader).
+type CachedReader = (PathBuf, Option<SystemTime>, Arc<Reader>);
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// Returns the cached reader for `path`, (re)opening it off the async
+/// runtime when the file changed or was never read.
+async fn cached_reader(path: PathBuf) -> Result<Arc<Reader>> {
+    let stamp = modified(&path);
+    if let Some((cached_path, cached_stamp, reader)) = READER_CACHE.lock().unwrap().as_ref() {
+        if *cached_path == path && *cached_stamp == stamp {
+            return Ok(reader.clone());
+        }
+    }
+    let open_path = path.clone();
+    let reader = tokio::task::spawn_blocking(move || Reader::open_readfile(&open_path))
+        .await
+        .map_err(|e| CamoufoxError::MaxMind(format!("GeoIP reader task failed: {e}")))?
+        .map_err(|e| CamoufoxError::MaxMind(format!("could not open GeoIP database: {e}")))?;
+    let reader = Arc::new(reader);
+    *READER_CACHE.lock().unwrap() = Some((path, stamp, reader.clone()));
+    Ok(reader)
+}
+
+/// Drops the cached reader (after the database is removed).
+fn clear_reader_cache() {
+    *READER_CACHE.lock().unwrap() = None;
 }
 
 /// Downloads the GeoLite2-City database.
@@ -83,6 +122,7 @@ pub fn remove_mmdb() {
         log::info!("GeoIP database not found.");
         return;
     }
+    clear_reader_cache();
     match std::fs::remove_file(&path) {
         Ok(()) => log::info!("GeoIP database removed."),
         Err(e) => log::warn!("Failed to remove GeoIP database: {e}"),
@@ -97,8 +137,7 @@ pub async fn get_geolocation(ip: &str) -> Result<Geolocation> {
 
     validate_ip(ip)?;
 
-    let reader = maxminddb::Reader::open_readfile(mmdb_path())
-        .map_err(|e| CamoufoxError::MaxMind(format!("could not open GeoIP database: {e}")))?;
+    let reader = cached_reader(mmdb_path()).await?;
 
     let response: maxminddb::geoip2::City = reader
         .lookup(
@@ -142,5 +181,16 @@ mod tests {
     fn mmdb_path_is_in_install_dir() {
         let path = mmdb_path();
         assert!(path.to_string_lossy().contains("GeoLite2-City.mmdb"));
+    }
+
+    #[tokio::test]
+    async fn invalid_databases_are_reported_and_not_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broken.mmdb");
+        std::fs::write(&path, b"not a maxmind database").unwrap();
+        let err = cached_reader(path.clone()).await.unwrap_err();
+        assert!(err.to_string().contains("GeoIP"));
+        let cached = READER_CACHE.lock().unwrap();
+        assert!(cached.as_ref().is_none_or(|(p, _, _)| *p != path));
     }
 }

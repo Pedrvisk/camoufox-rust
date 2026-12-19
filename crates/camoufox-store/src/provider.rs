@@ -493,7 +493,7 @@ mod sqlite_impl {
     use super::*;
     use camoufox_core::persona::{PersonaRecord, PersonaSummary, SessionSnapshot};
     use rusqlite::{Connection, OptionalExtension};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     const SCHEMA: &str = "
         CREATE TABLE IF NOT EXISTS personas (
@@ -518,7 +518,7 @@ mod sqlite_impl {
 
     /// SQLite-backed provider (bundled SQLite; no server needed).
     pub struct SqliteStore {
-        conn: Mutex<Connection>,
+        conn: Arc<Mutex<Connection>>,
     }
 
     impl SqliteStore {
@@ -535,17 +535,24 @@ mod sqlite_impl {
             conn.execute_batch(SCHEMA)
                 .map_err(|e| storage_io("create schema", e))?;
             Ok(Self {
-                conn: Mutex::new(conn),
+                conn: Arc::new(Mutex::new(conn)),
             })
         }
 
-        pub(crate) fn with_conn<T>(
-            &self,
-            context: &str,
-            f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
-        ) -> Result<T> {
-            let conn = self.conn.lock().map_err(|e| storage_io("sqlite lock", e))?;
-            f(&conn).map_err(|e| storage_io(context, e))
+        /// Runs `f` against the connection on the blocking thread pool, so
+        /// SQLite I/O never stalls the async runtime's worker threads.
+        pub(crate) async fn with_conn<T, F>(&self, context: &'static str, f: F) -> Result<T>
+        where
+            T: Send + 'static,
+            F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
+        {
+            let conn = self.conn.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut conn = conn.lock().map_err(|e| storage_io("sqlite lock", e))?;
+                f(&mut conn).map_err(|e| storage_io(context, e))
+            })
+            .await
+            .map_err(|e| storage_io("sqlite task", e))?
         }
     }
 
@@ -557,39 +564,41 @@ mod sqlite_impl {
 
         async fn save_persona(&self, record: &PersonaRecord) -> Result<()> {
             let data = serde_json::to_string(record)?;
-            self.with_conn("save persona", |conn| {
+            let id = record.id.clone();
+            let name = record.name.clone();
+            let seed = record.seed.map(|s| s as i64);
+            let created_at = record.created_at as i64;
+            self.with_conn("save persona", move |conn| {
                 conn.execute(
                     "INSERT INTO personas (id, name, seed, created_at, data) \
                      VALUES (?1, ?2, ?3, ?4, ?5) \
                      ON CONFLICT(id) DO UPDATE SET name=?2, seed=?3, created_at=?4, data=?5",
-                    rusqlite::params![
-                        record.id,
-                        record.name,
-                        record.seed.map(|s| s as i64),
-                        record.created_at as i64,
-                        data
-                    ],
+                    rusqlite::params![id, name, seed, created_at, data],
                 )
                 .map(|_| ())
             })
+            .await
         }
 
         async fn load_persona(&self, id: &str) -> Result<Option<PersonaRecord>> {
             let id = id.to_string();
-            self.with_conn("load persona", |conn| {
+            self.with_conn("load persona", move |conn| {
                 conn.query_row("SELECT data FROM personas WHERE id = ?1", [&id], |row| {
                     row.get::<_, String>(0)
                 })
                 .optional()
             })
+            .await
             .map(|data| data.map(|d| serde_json::from_str(&d)).transpose())?
             .map_err(|e| storage_io("parse persona", e))
         }
 
         async fn delete_persona(&self, id: &str) -> Result<bool> {
-            self.with_conn("delete persona", |conn| {
-                conn.execute("DELETE FROM personas WHERE id = ?1", [id])
+            let id = id.to_string();
+            self.with_conn("delete persona", move |conn| {
+                conn.execute("DELETE FROM personas WHERE id = ?1", [&id])
             })
+            .await
             .map(|n| n > 0)
         }
 
@@ -597,12 +606,9 @@ mod sqlite_impl {
             self.with_conn("list personas", |conn| {
                 let mut stmt = conn.prepare("SELECT data FROM personas")?;
                 let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-                let mut out = Vec::new();
-                for row in rows {
-                    out.push(row?);
-                }
-                Ok(out)
+                rows.collect::<rusqlite::Result<Vec<String>>>()
             })
+            .await
             .map(|datas| {
                 datas
                     .iter()
@@ -614,19 +620,22 @@ mod sqlite_impl {
 
         async fn save_session(&self, snapshot: &SessionSnapshot) -> Result<()> {
             let data = serde_json::to_string(snapshot)?;
-            self.with_conn("save session", |conn| {
+            let persona_id = snapshot.persona_id.clone();
+            let created_at = snapshot.created_at as i64;
+            self.with_conn("save session", move |conn| {
                 conn.execute(
                     "INSERT INTO sessions (persona_id, created_at, data) VALUES (?1, ?2, ?3) \
                      ON CONFLICT(persona_id) DO UPDATE SET created_at=?2, data=?3",
-                    rusqlite::params![snapshot.persona_id, snapshot.created_at as i64, data],
+                    rusqlite::params![persona_id, created_at, data],
                 )
                 .map(|_| ())
             })
+            .await
         }
 
         async fn load_session(&self, persona_id: &str) -> Result<Option<SessionSnapshot>> {
             let persona_id = persona_id.to_string();
-            self.with_conn("load session", |conn| {
+            self.with_conn("load session", move |conn| {
                 conn.query_row(
                     "SELECT data FROM sessions WHERE persona_id = ?1",
                     [&persona_id],
@@ -634,14 +643,17 @@ mod sqlite_impl {
                 )
                 .optional()
             })
+            .await
             .map(|data| data.map(|d| serde_json::from_str(&d)).transpose())?
             .map_err(|e| storage_io("parse session", e))
         }
 
         async fn delete_session(&self, persona_id: &str) -> Result<bool> {
-            self.with_conn("delete session", |conn| {
-                conn.execute("DELETE FROM sessions WHERE persona_id = ?1", [persona_id])
+            let persona_id = persona_id.to_string();
+            self.with_conn("delete session", move |conn| {
+                conn.execute("DELETE FROM sessions WHERE persona_id = ?1", [&persona_id])
             })
+            .await
             .map(|n| n > 0)
         }
     }
@@ -1477,27 +1489,32 @@ mod sqlite_blobs {
         }
 
         async fn save_profile(&self, owner: &str, files: &[ProfileFile]) -> Result<()> {
-            self.with_conn("delete profile files", |conn| {
-                conn.execute(
+            let owner = owner.to_string();
+            let files: Vec<(String, Vec<u8>)> = files
+                .iter()
+                .map(|file| (file.path.clone(), file.data.clone()))
+                .collect();
+            // One transaction: readers never see a half-replaced profile.
+            self.with_conn("save profile files", move |conn| {
+                let tx = conn.transaction()?;
+                tx.execute(
                     "DELETE FROM profile_files WHERE owner = ?1",
                     rusqlite::params![owner],
-                )
-                .map(|_| ())
-            })?;
-            for file in files {
-                self.with_conn("insert profile file", |conn| {
-                    conn.execute(
+                )?;
+                for (path, data) in &files {
+                    tx.execute(
                         "INSERT INTO profile_files (owner, path, data) VALUES (?1, ?2, ?3)",
-                        rusqlite::params![owner, file.path, file.data],
-                    )
-                    .map(|_| ())
-                })?;
-            }
-            Ok(())
+                        rusqlite::params![owner, path, data],
+                    )?;
+                }
+                tx.commit()
+            })
+            .await
         }
 
         async fn load_profile(&self, owner: &str) -> Result<Vec<ProfileFile>> {
-            self.with_conn("load profile files", |conn| {
+            let owner = owner.to_string();
+            self.with_conn("load profile files", move |conn| {
                 let mut statement = conn.prepare(
                     "SELECT path, data FROM profile_files WHERE owner = ?1 ORDER BY path",
                 )?;
@@ -1509,16 +1526,19 @@ mod sqlite_blobs {
                 })?;
                 rows.collect()
             })
+            .await
         }
 
         async fn delete_profile(&self, owner: &str) -> Result<bool> {
-            self.with_conn("delete profile files", |conn| {
+            let owner = owner.to_string();
+            self.with_conn("delete profile files", move |conn| {
                 conn.execute(
                     "DELETE FROM profile_files WHERE owner = ?1",
                     rusqlite::params![owner],
                 )
                 .map(|deleted| deleted > 0)
             })
+            .await
         }
     }
 }

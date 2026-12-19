@@ -89,6 +89,37 @@ pub async fn public_ip(proxy: Option<&str>) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[tokio::test]
+    async fn requests_speak_socks5_to_socks_proxies() {
+        use tokio::io::AsyncReadExt;
+
+        // A fake proxy that records the first byte the client sends: a
+        // SOCKS5 greeting starts with 0x05 (an HTTP proxy request would
+        // start with an ASCII method name).
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut first = [0u8; 1];
+            socket.read_exact(&mut first).await.unwrap();
+            first[0]
+        });
+
+        let client = client_for(Some(&format!("socks5h://127.0.0.1:{port}"))).unwrap();
+        // The fake proxy never answers; only the greeting matters.
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            client.get("http://example.invalid/").send(),
+        )
+        .await;
+        let first = tokio::time::timeout(std::time::Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first, 0x05);
+    }
+
     use super::*;
 
     #[test]

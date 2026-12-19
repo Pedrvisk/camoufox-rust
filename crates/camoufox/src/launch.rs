@@ -184,14 +184,20 @@ pub fn resolve_profile_dir(persistent: Option<&Path>) -> Result<PathBuf> {
 pub async fn launch(options: &LaunchOptions) -> Result<LaunchedBrowser> {
     let (options, virtual_display) = resolve_headless(options).await?;
 
-    // Authenticated proxy without a driver: provision the auth extension.
+    let profile = ProfileDir::resolve(options.persistent_profile.as_deref())?;
+    let profile_dir = profile.path().to_path_buf();
+
+    // Authenticated proxy without a driver: provision the auth extension
+    // inside the profile (owner-only permissions), so the credentials are
+    // removed with a temporary profile instead of lingering in the shared
+    // install directory.
     let mut options = options;
     if let Some(proxy) = options.proxy.clone() {
         if proxy.username.is_some()
             || proxy.password.is_some()
             || crate::proxyauth::server_has_credentials(&proxy.server)
         {
-            let extension = crate::proxyauth::provision(proxy)?;
+            let extension = crate::proxyauth::provision(proxy, &profile_dir)?;
             options
                 .addons
                 .push(extension.to_string_lossy().into_owned());
@@ -199,9 +205,6 @@ pub async fn launch(options: &LaunchOptions) -> Result<LaunchedBrowser> {
     }
 
     let prepared = prepare(&options).await?;
-
-    let profile = ProfileDir::resolve(options.persistent_profile.as_deref())?;
-    let profile_dir = profile.path().to_path_buf();
     materialize_user_js(&profile_dir, &prepared.firefox_user_prefs)?;
 
     // Build the command line.

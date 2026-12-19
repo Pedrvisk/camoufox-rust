@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::sync::mpsc::{self, UnboundedReceiver};
+use tokio::sync::mpsc;
 
 use camoufox::builder::PreparedLaunch;
 use camoufox::builder::ProxyConfig;
@@ -19,6 +19,60 @@ use crate::protocol;
 type DownloadSubscribers =
     Arc<std::sync::Mutex<Vec<tokio::sync::mpsc::UnboundedSender<DownloadEvent>>>>;
 
+type PopupSubscribers = Arc<std::sync::Mutex<Vec<mpsc::UnboundedSender<Arc<JugglerPage>>>>>;
+
+/// Most attach events kept for `new_page` callers that have not claimed
+/// them yet (oldest dropped first).
+const ATTACHED_CAP: usize = 256;
+
+/// `Browser.attachedToTarget` events of pages this client opened, waiting
+/// for the `new_page` call that created them.
+#[derive(Default)]
+struct Attachments {
+    events: std::sync::Mutex<std::collections::VecDeque<(String, crate::protocol::Event)>>,
+    arrived: tokio::sync::Notify,
+}
+
+impl Attachments {
+    fn push(&self, target_id: String, event: crate::protocol::Event) {
+        let mut events = self.events.lock().unwrap();
+        if events.len() >= ATTACHED_CAP {
+            events.pop_front();
+        }
+        events.push_back((target_id, event));
+        drop(events);
+        self.arrived.notify_waiters();
+    }
+
+    fn take(&self, target_id: &str) -> Option<crate::protocol::Event> {
+        let mut events = self.events.lock().unwrap();
+        let index = events.iter().position(|(id, _)| id == target_id)?;
+        events.remove(index).map(|(_, event)| event)
+    }
+}
+
+/// Pages opened by the content itself (`window.open`, `target=_blank`…),
+/// from [`JugglerBrowser::popup_events`].
+pub struct PopupEvents {
+    rx: mpsc::UnboundedReceiver<Arc<JugglerPage>>,
+}
+
+impl PopupEvents {
+    /// The next popup page; `None` once the browser connection closed.
+    pub async fn next(&mut self) -> Option<Arc<JugglerPage>> {
+        self.rx.recv().await
+    }
+}
+
+/// Whether an attach event is for a popup (a target with an opener).
+fn is_popup(event: &crate::protocol::Event) -> bool {
+    event
+        .params
+        .pointer("/targetInfo/openerId")
+        .and_then(Value::as_str)
+        .is_some_and(|opener| !opener.is_empty())
+}
+
 /// A running Camoufox driven through the native Juggler pipe.
 pub struct JugglerBrowser {
     /// The browser process.
@@ -28,8 +82,11 @@ pub struct JugglerBrowser {
     /// The virtual display backing the process, when one was started.
     pub virtual_display: Option<camoufox_virtdisplay::VirtualDisplay>,
     connection: Arc<Connection>,
-    /// `Browser.attachedToTarget` events, fed by the root-event pump.
-    attached_rx: tokio::sync::Mutex<UnboundedReceiver<crate::protocol::Event>>,
+    /// Attach events of pages opened through `new_page`, fed by the
+    /// root-event pump.
+    attachments: Arc<Attachments>,
+    /// Senders for `popup_events()` subscribers.
+    popup_subscribers: PopupSubscribers,
     /// `true` after `Browser.close` was sent.
     closing: std::sync::atomic::AtomicBool,
     /// `true` when pages are created in the default (persistent) context.
@@ -51,16 +108,33 @@ impl JugglerBrowser {
         profile: camoufox::launch::ProfileDir,
     ) -> Self {
         let mut root_events = connection.subscribe(protocol::ROOT_SESSION);
-        let (attached_tx, attached_rx) = mpsc::unbounded_channel();
+        let attachments = Arc::new(Attachments::default());
+        let pump_attachments = attachments.clone();
+        let popup_subscribers: PopupSubscribers = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let pump_popups = popup_subscribers.clone();
+        let pump_connection = connection.clone();
         let download_broadcast: DownloadSubscribers = Arc::new(std::sync::Mutex::new(Vec::new()));
         let pump_broadcast = download_broadcast.clone();
-        // Root-event pump: fans out attachedToTarget to `new_page` and
-        // download events to `download_events` subscribers.
+        // Root-event pump: hands attachedToTarget to `new_page` (our pages)
+        // or to `popup_events` subscribers (pages with an opener), and fans
+        // download events out to `download_events` subscribers.
         tokio::spawn(async move {
             while let Some(event) = root_events.recv().await {
                 match event.method.as_str() {
                     "Browser.attachedToTarget" => {
-                        let _ = attached_tx.send(event);
+                        let Some(target_id) = event
+                            .params
+                            .pointer("/targetInfo/targetId")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                        else {
+                            continue;
+                        };
+                        if is_popup(&event) {
+                            dispatch_popup(&pump_connection, &pump_popups, target_id, &event);
+                        } else {
+                            pump_attachments.push(target_id, event);
+                        }
                     }
                     "Browser.downloadCreated" => {
                         if let Some(created) = download::decode_download_created(&event.params) {
@@ -81,7 +155,8 @@ impl JugglerBrowser {
             prepared,
             virtual_display,
             connection,
-            attached_rx: tokio::sync::Mutex::new(attached_rx),
+            attachments,
+            popup_subscribers,
             closing: std::sync::atomic::AtomicBool::new(false),
             persistent,
             download_broadcast,
@@ -92,6 +167,17 @@ impl JugglerBrowser {
     /// The browser's profile directory.
     pub fn profile_dir(&self) -> &std::path::Path {
         self.profile.path()
+    }
+
+    /// Subscribes to pages the content opens itself (`window.open`,
+    /// `target=_blank` links…).
+    ///
+    /// Each popup arrives as a ready [`JugglerPage`]. Popups opened while
+    /// nobody is subscribed are not tracked.
+    pub fn popup_events(&self) -> PopupEvents {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.popup_subscribers.lock().unwrap().push(tx);
+        PopupEvents { rx }
     }
 
     /// Subscribes to download events (created/finished) browser-wide.
@@ -350,38 +436,31 @@ impl JugglerBrowser {
             .ok_or_else(|| JugglerError::Protocol("newPage returned no targetId".into()))?
             .to_string();
 
-        // Wait for the attachedToTarget event carrying our target's session.
-        let session_id = {
-            let mut events = self.attached_rx.lock().await;
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-            loop {
-                if let Ok(Some(event)) = tokio::time::timeout_at(deadline, events.recv()).await {
-                    if event.method == "Browser.attachedToTarget" {
-                        let matches = event
-                            .params
-                            .pointer("/targetInfo/targetId")
-                            .and_then(Value::as_str)
-                            == Some(&target_id);
-                        if matches {
-                            break event
-                                .params
-                                .get("sessionId")
-                                .and_then(Value::as_str)
-                                .map(str::to_string)
-                                .ok_or_else(|| {
-                                    JugglerError::Protocol(
-                                        "attachedToTarget without sessionId".into(),
-                                    )
-                                })?;
-                        }
-                    }
-                } else {
-                    return Err(JugglerError::Timeout(format!(
-                        "waiting for attachedToTarget of target {target_id}"
-                    )));
-                }
+        // Wait for the attachedToTarget event carrying our target's session
+        // (it may arrive before or after the newPage response).
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let event = loop {
+            let arrived = self.attachments.arrived.notified();
+            tokio::pin!(arrived);
+            arrived.as_mut().enable();
+            if let Some(event) = self.attachments.take(&target_id) {
+                break event;
+            }
+            if self.connection.is_closed() {
+                return Err(JugglerError::Disconnected);
+            }
+            if tokio::time::timeout_at(deadline, arrived).await.is_err() {
+                return Err(JugglerError::Timeout(format!(
+                    "waiting for attachedToTarget of target {target_id}"
+                )));
             }
         };
+        let session_id = event
+            .params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| JugglerError::Protocol("attachedToTarget without sessionId".into()))?;
 
         let page_events = self.connection.subscribe(&session_id);
         Ok(JugglerPage::new(
@@ -509,6 +588,39 @@ fn bypass_list(proxy: &ProxyConfig) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Builds a page for a popup and hands it to the subscribers (dropping
+/// closed ones). Without subscribers the popup is ignored.
+fn dispatch_popup(
+    connection: &Arc<Connection>,
+    subscribers: &PopupSubscribers,
+    target_id: String,
+    event: &crate::protocol::Event,
+) {
+    let mut senders = subscribers.lock().unwrap();
+    senders.retain(|sender| !sender.is_closed());
+    if senders.is_empty() {
+        return;
+    }
+    let Some(session_id) = event.params.get("sessionId").and_then(Value::as_str) else {
+        return;
+    };
+    let browser_context_id = event
+        .params
+        .pointer("/targetInfo/browserContextId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let page = JugglerPage::new(
+        connection.clone(),
+        session_id.to_string(),
+        target_id,
+        browser_context_id,
+        connection.subscribe(session_id),
+    );
+    for sender in senders.iter() {
+        let _ = sender.send(page.clone());
+    }
+}
+
 /// Fans a download event out to subscribers, dropping closed ones.
 fn broadcast_download(subscribers: &DownloadSubscribers, event: DownloadEvent) {
     let mut senders = subscribers.lock().unwrap();
@@ -521,6 +633,72 @@ fn broadcast_download(subscribers: &DownloadSubscribers, event: DownloadEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn attach_event(target_id: &str, opener: Option<&str>) -> crate::protocol::Event {
+        let mut target_info = serde_json::json!({"targetId": target_id, "type": "page"});
+        if let Some(opener) = opener {
+            target_info["openerId"] = Value::String(opener.into());
+        }
+        crate::protocol::Event {
+            method: "Browser.attachedToTarget".into(),
+            params: serde_json::json!({"sessionId": "s", "targetInfo": target_info}),
+            session_id: String::new(),
+        }
+    }
+
+    #[test]
+    fn popups_are_told_apart_by_opener() {
+        assert!(is_popup(&attach_event("t2", Some("t1"))));
+        assert!(!is_popup(&attach_event("t1", None)));
+        assert!(!is_popup(&attach_event("t1", Some(""))));
+    }
+
+    #[test]
+    fn attachments_are_claimed_by_target_and_capped() {
+        let attachments = Attachments::default();
+        attachments.push("a".into(), attach_event("a", None));
+        attachments.push("b".into(), attach_event("b", None));
+        assert!(attachments.take("b").is_some());
+        assert!(attachments.take("b").is_none());
+        assert!(attachments.take("a").is_some());
+
+        for i in 0..(ATTACHED_CAP + 5) {
+            attachments.push(format!("t{i}"), attach_event("x", None));
+        }
+        assert!(attachments.take("t0").is_none());
+        assert!(attachments
+            .take(&format!("t{}", ATTACHED_CAP + 4))
+            .is_some());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn popups_reach_subscribers_as_pages() {
+        let (connection, _feeder) = crate::connection::tests::test_connection();
+        let connection = Arc::new(connection);
+        let subscribers: PopupSubscribers = Arc::new(std::sync::Mutex::new(Vec::new()));
+
+        // Without subscribers the popup is ignored.
+        dispatch_popup(
+            &connection,
+            &subscribers,
+            "t2".into(),
+            &attach_event("t2", Some("t1")),
+        );
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        subscribers.lock().unwrap().push(tx);
+        let mut popups = PopupEvents { rx };
+        dispatch_popup(
+            &connection,
+            &subscribers,
+            "t3".into(),
+            &attach_event("t3", Some("t1")),
+        );
+        let page = popups.next().await.unwrap();
+        assert_eq!(page.target_id, "t3");
+        assert_eq!(page.session_id, "s");
+    }
 
     #[test]
     fn parses_proxy_servers() {
