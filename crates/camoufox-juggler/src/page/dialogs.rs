@@ -97,6 +97,9 @@ impl JugglerPage {
         self.connection
             .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
+        // `Page.dialogClosed` may come later; drop it now so `dialogs()`
+        // doesn't hand out a dialog that is already answered.
+        self.state.dialogs.lock().unwrap().remove(dialog_id);
         Ok(())
     }
 

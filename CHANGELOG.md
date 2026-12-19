@@ -72,6 +72,9 @@ workspace.
 
 ### Fixed
 
+- `JugglerPage::handle_dialog` removes the dialog from `dialogs()` right
+  away instead of waiting for `Page.dialogClosed`, so a loop answering
+  dialogs no longer sees the same one twice.
 - `JugglerBrowser::set_download_options` now also applies to the browser
   contexts `new_page` creates; before, pages of a non-persistent browser
   produced no download events. New `set_context_download_options` for a
