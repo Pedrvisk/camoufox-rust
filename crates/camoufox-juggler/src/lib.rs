@@ -82,6 +82,7 @@ pub mod network;
 pub mod orchestrator;
 pub mod page;
 pub mod permission;
+pub mod pool;
 pub mod process;
 pub mod protocol;
 pub mod screencast;
@@ -113,6 +114,7 @@ pub use network::{
 pub use orchestrator::{OrchestratedSession, Orchestrator, OrchestratorOptions};
 pub use page::{Dialog, FileChooser, JugglerPage};
 pub use permission::Permission;
+pub use pool::{PagePool, PoolOptions, PooledPage};
 pub use screencast::{ScreencastFrame, ScreencastFrames};
 pub use verify::{verify_fingerprint, SurfaceCheck, VerificationReport};
 pub use worker::{WorkerEvent, WorkerEvents, WorkerInfo};

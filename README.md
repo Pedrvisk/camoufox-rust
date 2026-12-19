@@ -218,6 +218,10 @@ let decision = policy.decide(&RotationContext {
 
 ### Multi-browser orchestration
 
+Inside a session, `session.page_pool(PoolOptions::default())` reuses a few
+pages across many URLs instead of opening a new context for each one
+(`camoufox_juggler::pool`, also usable with a plain `JugglerBrowser`).
+
 ```rust
 use camoufox_juggler::orchestrator::{Orchestrator, OrchestratorOptions};
 use camoufox_core::rotation::RotationPolicy;
@@ -868,7 +872,9 @@ Items marked ✅ are done.
 
 #### 5. New features
 
-- Reusable page/context pools in the orchestrator.
+- ✅ **Page pools:** `PagePool` (also `session.page_pool(..)` in the
+  orchestrator) hands out idle pages again, reset to `about:blank`, with
+  caps on concurrent pages, idle pages and uses per page.
 - Health checks and automatic restart of hung or crashed browsers.
 - Per-persona metrics (block rate, Cloudflare challenges).
 - Release CLI binaries (Linux, macOS, Windows) and publish to crates.io.

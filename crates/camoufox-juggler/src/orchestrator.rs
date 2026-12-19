@@ -106,6 +106,12 @@ impl OrchestratedSession {
         Ok(())
     }
 
+    /// A [`crate::pool::PagePool`] over this session's browser, so the
+    /// session can work through many URLs reusing a few pages.
+    pub fn page_pool(&self, options: crate::pool::PoolOptions) -> crate::pool::PagePool<'_> {
+        crate::pool::PagePool::new(&self.browser, options)
+    }
+
     /// Closes the browser without recording the use.
     pub async fn close_untracked(mut self) -> Result<()> {
         self.browser
