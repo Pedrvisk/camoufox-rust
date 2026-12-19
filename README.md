@@ -413,7 +413,33 @@ page.locator(".spinner")
 Also available: `dblclick`, `hover`, `focus`, `type_text`, `press`,
 `text_content`, `input_value`, `is_visible`, `is_enabled` and `last()`.
 Selectors are CSS (`document.querySelectorAll`) and resolve in the main
-frame.
+frame; use `frame.locator(css)` for iframes.
+
+### Frames (iframes)
+
+Page methods target the main frame. A `Frame` handle runs the same work
+inside an iframe, and its locators click at the right spot of the
+top-level viewport:
+
+```rust
+use std::time::Duration;
+
+// By the <iframe> element that hosts it…
+let checkout = page.frame_for_element("iframe#checkout").await?.unwrap();
+checkout.locator("input[name=card]").fill("4242 4242 4242 4242").await?;
+
+// …or by URL, waiting for it to load.
+let widget = page.wait_for_frame("widget.example", Duration::from_secs(10)).await?;
+let title = widget.evaluate("document.title").await?;
+
+for info in page.frames() {        // main frame first, then tree order
+    println!("{} parent={:?} url={:?}", info.id, info.parent_id, info.url);
+}
+```
+
+`Frame` also has `content`, `wait_for_selector`, `parent`, `child_frames`,
+`frame_for_element` (nested iframes) and `is_detached`; `page.main_frame()`,
+`page.frame(id)` and `page.frame_by_url(..)` return handles too.
 
 ### DOM helpers
 
@@ -783,8 +809,8 @@ Items marked ✅ are done.
 - ✅ **Selectors:** `page.locator(css)` with auto-waiting `click`, `fill`,
   `hover`, `press`, `text_content`, `is_visible`… plus
   `page.wait_for_selector`, instead of clicking by coordinates.
-- **Frames:** a frame/iframe API (`evaluate` only runs in the main frame
-  today).
+- ✅ **Frames:** `page.frames()`, `frame_for_element`, `wait_for_frame` and
+  `Frame` handles with `evaluate`, `content` and frame-scoped locators.
 - ✅ **Proxy:** a single `ProxyConfig::parse` built on the `url` crate
   (percent-encoded credentials, IPv6, default ports) replaces the five
   hand-written parsers.

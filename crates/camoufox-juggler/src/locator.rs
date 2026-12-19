@@ -108,6 +108,8 @@ impl Probe {
 #[derive(Clone)]
 pub struct Locator {
     page: Arc<JugglerPage>,
+    /// Frame to search (`None` = main frame).
+    frame: Option<String>,
     selector: String,
     /// Match index; negative counts from the end (`-1` = last).
     index: i64,
@@ -117,6 +119,7 @@ pub struct Locator {
 impl std::fmt::Debug for Locator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Locator")
+            .field("frame", &self.frame)
             .field("selector", &self.selector)
             .field("index", &self.index)
             .field("timeout", &self.timeout)
@@ -124,15 +127,22 @@ impl std::fmt::Debug for Locator {
     }
 }
 
-impl JugglerPage {
-    /// A [`Locator`] for the first element matching the CSS `selector`.
-    pub fn locator(self: &Arc<Self>, selector: &str) -> Locator {
-        Locator {
-            page: self.clone(),
+impl Locator {
+    pub(crate) fn new(page: Arc<JugglerPage>, frame: Option<String>, selector: &str) -> Self {
+        Self {
+            page,
+            frame,
             selector: selector.to_string(),
             index: 0,
             timeout: DEFAULT_LOCATOR_TIMEOUT,
         }
+    }
+}
+
+impl JugglerPage {
+    /// A [`Locator`] for the first element matching the CSS `selector`.
+    pub fn locator(self: &Arc<Self>, selector: &str) -> Locator {
+        Locator::new(self.clone(), None, selector)
     }
 
     /// Waits until an element matching `selector` is visible and returns
@@ -321,7 +331,11 @@ impl Locator {
     async fn probe(&self) -> Result<Probe> {
         let value = self
             .page
-            .evaluate(&probe_script(&self.selector, self.index)?)
+            .evaluate_in(
+                self.frame.as_deref(),
+                &probe_script(&self.selector, self.index)?,
+                crate::connection::DEFAULT_COMMAND_TIMEOUT,
+            )
             .await?;
         serde_json::from_value(value)
             .map_err(|e| JugglerError::Protocol(format!("unexpected locator probe result: {e}")))
@@ -367,8 +381,9 @@ impl Locator {
     async fn actionable_point(&self) -> Result<(f64, f64)> {
         self.wait_until_ready(Requirement::Interactable).await?;
         let object_id = self.object_id().await?;
-        self.page.scroll_into_view(&object_id).await?;
-        let quads = self.page.content_quads(&object_id).await?;
+        let frame = self.frame.as_deref();
+        self.page.scroll_into_view_in(frame, &object_id).await?;
+        let quads = self.page.content_quads_in(frame, &object_id).await?;
         let quad = quads.first().ok_or_else(|| {
             JugglerError::Protocol(format!("'{}' has no layout box", self.selector))
         })?;
@@ -378,7 +393,10 @@ impl Locator {
 
     async fn object_id(&self) -> Result<String> {
         let expression = element_script(&self.selector, self.index)?;
-        let result = self.page.evaluate_remote_object(&expression).await?;
+        let result = self
+            .page
+            .evaluate_remote_object_in(self.frame.as_deref(), &expression)
+            .await?;
         crate::dom::object_id_of(&result)?.ok_or_else(|| {
             JugglerError::Protocol(format!("'{}' matched no element", self.selector))
         })
@@ -392,7 +410,13 @@ impl Locator {
              return ({function})(el); }})()",
             element_script(&self.selector, self.index)?
         );
-        self.page.evaluate(&expression).await
+        self.page
+            .evaluate_in(
+                self.frame.as_deref(),
+                &expression,
+                crate::connection::DEFAULT_COMMAND_TIMEOUT,
+            )
+            .await
     }
 }
 

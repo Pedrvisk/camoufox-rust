@@ -100,3 +100,52 @@ async fn locators_wait_fill_click_and_read() {
 
     browser.close().await.unwrap();
 }
+
+const FRAMED: &str = r#"<!doctype html>
+<h1>outer</h1>
+<iframe id="inner" srcdoc="<input id=name><button id=ok onclick=&quot;document.body.dataset.done=document.querySelector('#name').value&quot;>OK</button>"></iframe>"#;
+
+#[tokio::test]
+#[ignore = "needs the Camoufox browser; run `camoufox fetch`, then `cargo test -- --ignored`"]
+async fn frames_evaluate_and_click_inside_iframes() {
+    assert!(
+        browser_installed(),
+        "Camoufox not installed: run `camoufox fetch` first"
+    );
+    let options = LaunchOptions::builder()
+        .os(SupportedOs::Linux)
+        .headless(HeadlessMode::On)
+        .build()
+        .unwrap();
+    let mut browser = camoufox_juggler::launch_with_juggler(&options)
+        .await
+        .expect("launch");
+    let page = browser.new_page().await.expect("new page");
+    page.goto(&data_url(FRAMED)).await.expect("goto");
+
+    let frame = page
+        .frame_for_element("iframe#inner")
+        .await
+        .unwrap()
+        .expect("iframe has a content frame");
+    assert!(!frame.is_main());
+    assert_eq!(page.frames().len(), 2);
+    assert_eq!(
+        frame
+            .evaluate("document.querySelector('h1')")
+            .await
+            .unwrap(),
+        serde_json::Value::Null
+    );
+
+    frame.locator("#name").fill("inside").await.unwrap();
+    frame.locator("#ok").click().await.unwrap();
+    assert_eq!(
+        frame.evaluate("document.body.dataset.done").await.unwrap(),
+        "inside"
+    );
+    // The main frame is untouched.
+    assert_eq!(page.locator("#name").count().await.unwrap(), 0);
+
+    browser.close().await.ok();
+}

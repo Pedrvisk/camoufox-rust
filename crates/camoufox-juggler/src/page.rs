@@ -243,6 +243,11 @@ impl JugglerPage {
                 if let Some(frame_id) = str_field(params, "frameId") {
                     self.state.frames.lock().unwrap().remove(&frame_id);
                     self.state.urls.lock().unwrap().remove(&frame_id);
+                    self.state
+                        .contexts
+                        .lock()
+                        .unwrap()
+                        .retain(|(_, owner)| owner != &frame_id);
                 }
             }
             "Page.navigationCommitted" => {
@@ -453,7 +458,7 @@ impl JugglerPage {
 
     /// Waits until the predicate holds, re-checking it after every event
     /// the background task applies to the page state.
-    async fn wait_until(
+    pub(crate) async fn wait_until(
         &self,
         mut predicate: impl FnMut() -> bool,
         timeout: Duration,
@@ -624,16 +629,72 @@ impl JugglerPage {
         Ok(self.url().unwrap_or_else(|| url.to_string()))
     }
 
-    /// Returns a usable execution context for the main frame.
-    async fn execution_context(&self) -> Result<String> {
+    /// Returns a usable execution context for `frame` (the main frame when
+    /// `None`).
+    async fn execution_context(&self, frame: Option<&str>) -> Result<String> {
+        let Some(frame) = frame else {
+            self.wait_until(
+                || self.current_context().is_some(),
+                Duration::from_secs(10),
+                "execution context",
+            )
+            .await?;
+            return self
+                .current_context()
+                .ok_or_else(|| JugglerError::Protocol("no execution context".into()));
+        };
         self.wait_until(
-            || self.current_context().is_some(),
+            || !self.has_frame(frame) || self.frame_context(frame).is_some(),
             Duration::from_secs(10),
-            "execution context",
+            "frame execution context",
         )
         .await?;
-        self.current_context()
-            .ok_or_else(|| JugglerError::Protocol("no execution context".into()))
+        self.frame_context(frame)
+            .filter(|_| self.has_frame(frame))
+            .ok_or_else(|| JugglerError::Protocol(format!("frame '{frame}' was detached")))
+    }
+
+    /// Newest execution context of `frame`.
+    fn frame_context(&self, frame: &str) -> Option<String> {
+        self.state
+            .contexts
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(_, owner)| owner == frame)
+            .map(|(id, _)| id.clone())
+    }
+
+    /// Unordered snapshot of the attached frames.
+    pub(crate) fn frame_infos(&self) -> Vec<crate::frame::FrameInfo> {
+        let urls = self.state.urls.lock().unwrap().clone();
+        self.state
+            .frames
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, parent)| crate::frame::FrameInfo {
+                id: id.clone(),
+                parent_id: parent.clone(),
+                url: urls.get(id).cloned(),
+            })
+            .collect()
+    }
+
+    /// Whether `frame` is currently attached.
+    pub(crate) fn has_frame(&self, frame: &str) -> bool {
+        self.state.frames.lock().unwrap().contains_key(frame)
+    }
+
+    /// The frame id that `frame` designates (`None` = main frame).
+    fn resolve_frame(&self, frame: Option<&str>) -> Result<String> {
+        match frame {
+            Some(frame) => Ok(frame.to_string()),
+            None => self
+                .main_frame_id()
+                .ok_or_else(|| JugglerError::Protocol("no main frame".into())),
+        }
     }
 
     fn current_context(&self) -> Option<String> {
@@ -658,7 +719,17 @@ impl JugglerPage {
         expression: &str,
         timeout: Duration,
     ) -> Result<Value> {
-        let context = self.execution_context().await?;
+        self.evaluate_in(None, expression, timeout).await
+    }
+
+    /// Evaluates by value in `frame` (the main frame when `None`).
+    pub(crate) async fn evaluate_in(
+        &self,
+        frame: Option<&str>,
+        expression: &str,
+        timeout: Duration,
+    ) -> Result<Value> {
+        let context = self.execution_context(frame).await?;
         let result = self
             .connection
             .send_command(
@@ -685,7 +756,7 @@ impl JugglerPage {
                     .unwrap()
                     .retain(|(id, _)| id != &context);
                 self.pump(Duration::from_millis(300)).await;
-                let fresh = match self.execution_context().await {
+                let fresh = match self.execution_context(frame).await {
                     Ok(fresh) => fresh,
                     Err(_) => return Err(error),
                 };
@@ -1228,9 +1299,17 @@ impl JugglerPage {
     /// rotated; see [`crate::dom::Quad::bounding_box`] and
     /// [`crate::dom::Quad::center`] for click targeting.
     pub async fn content_quads(&self, object_id: &str) -> Result<Vec<crate::dom::Quad>> {
-        let frame_id = self
-            .main_frame_id()
-            .ok_or_else(|| JugglerError::Protocol("no main frame".into()))?;
+        self.content_quads_in(None, object_id).await
+    }
+
+    /// [`JugglerPage::content_quads`] for an element of `frame`. Quads are in
+    /// top-level viewport coordinates, ready for mouse input.
+    pub(crate) async fn content_quads_in(
+        &self,
+        frame: Option<&str>,
+        object_id: &str,
+    ) -> Result<Vec<crate::dom::Quad>> {
+        let frame_id = self.resolve_frame(frame)?;
         let result = self
             .connection
             .send_command(
@@ -1255,9 +1334,16 @@ impl JugglerPage {
     /// Scrolls an element into view if needed
     /// (`Page.scrollIntoViewIfNeeded`).
     pub async fn scroll_into_view(&self, object_id: &str) -> Result<()> {
-        let frame_id = self
-            .main_frame_id()
-            .ok_or_else(|| JugglerError::Protocol("no main frame".into()))?;
+        self.scroll_into_view_in(None, object_id).await
+    }
+
+    /// [`JugglerPage::scroll_into_view`] for an element of `frame`.
+    pub(crate) async fn scroll_into_view_in(
+        &self,
+        frame: Option<&str>,
+        object_id: &str,
+    ) -> Result<()> {
+        let frame_id = self.resolve_frame(frame)?;
         self.connection
             .send_command(
                 Some(&self.session_id),
@@ -1272,9 +1358,16 @@ impl JugglerPage {
     /// Describes a node (`Page.describeNode`): which frame owns it and,
     /// for iframes, the content frame id.
     pub async fn describe_node(&self, object_id: &str) -> Result<crate::dom::NodeDescription> {
-        let frame_id = self
-            .main_frame_id()
-            .ok_or_else(|| JugglerError::Protocol("no main frame".into()))?;
+        self.describe_node_in(None, object_id).await
+    }
+
+    /// [`JugglerPage::describe_node`] for an element of `frame`.
+    pub(crate) async fn describe_node_in(
+        &self,
+        frame: Option<&str>,
+        object_id: &str,
+    ) -> Result<crate::dom::NodeDescription> {
+        let frame_id = self.resolve_frame(frame)?;
         let result = self
             .connection
             .send_command(
@@ -1319,7 +1412,16 @@ impl JugglerPage {
     /// Evaluates an expression keeping the result as a remote object
     /// (`returnByValue: false`); returns the raw protocol result.
     pub(crate) async fn evaluate_remote_object(&self, expression: &str) -> Result<Value> {
-        let context = self.execution_context().await?;
+        self.evaluate_remote_object_in(None, expression).await
+    }
+
+    /// [`JugglerPage::evaluate_remote_object`] in `frame`.
+    pub(crate) async fn evaluate_remote_object_in(
+        &self,
+        frame: Option<&str>,
+        expression: &str,
+    ) -> Result<Value> {
+        let context = self.execution_context(frame).await?;
         let result = self
             .connection
             .send_command(
@@ -1644,6 +1746,69 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, JugglerError::Disconnected));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tracks_frames_and_their_contexts() {
+        let (page, tx, _feeder) = test_page();
+        let waiter = {
+            let page = page.clone();
+            tokio::spawn(async move {
+                page.wait_for_frame("widget.example", Duration::from_secs(5))
+                    .await
+            })
+        };
+        tx.send(event("Page.frameAttached", json!({"frameId": "main"})))
+            .unwrap();
+        tx.send(event(
+            "Page.frameAttached",
+            json!({"frameId": "child", "parentFrameId": "main"}),
+        ))
+        .unwrap();
+        for (frame, url) in [
+            ("main", "https://a.example/"),
+            ("child", "https://widget.example/x"),
+        ] {
+            tx.send(event(
+                "Page.navigationCommitted",
+                json!({"frameId": frame, "url": url, "navigationId": "n"}),
+            ))
+            .unwrap();
+        }
+        for (context, frame) in [("ctx-main", "main"), ("ctx-child", "child")] {
+            tx.send(event(
+                "Runtime.executionContextCreated",
+                json!({"executionContextId": context, "auxData": {"frameId": frame}}),
+            ))
+            .unwrap();
+        }
+
+        let frame = tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame.id(), "child");
+        assert!(!frame.is_main());
+        assert_eq!(frame.parent().unwrap().id(), "main");
+        assert_eq!(page.main_frame().unwrap().child_frames()[0].id(), "child");
+        let ids: Vec<_> = page.frames().into_iter().map(|f| f.id).collect();
+        assert_eq!(ids, ["main", "child"]);
+
+        assert_eq!(
+            page.execution_context(Some("child")).await.unwrap(),
+            "ctx-child"
+        );
+        assert_eq!(page.execution_context(None).await.unwrap(), "ctx-main");
+
+        tx.send(event("Page.frameDetached", json!({"frameId": "child"})))
+            .unwrap();
+        page.wait_until(|| frame.is_detached(), Duration::from_secs(2), "detach")
+            .await
+            .unwrap();
+        let err = page.execution_context(Some("child")).await.unwrap_err();
+        assert!(err.to_string().contains("detached"), "{err}");
     }
 
     #[test]
