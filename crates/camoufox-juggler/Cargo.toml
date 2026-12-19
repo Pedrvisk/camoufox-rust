@@ -1,6 +1,6 @@
 [package]
 name = "camoufox-juggler"
-description = "Native Rust client for Firefox's Juggler automation protocol (pipe transport, browser/page sessions, fingerprint verification)"
+description = "Async Rust client for Firefox's Juggler protocol: pipe transport, typed commands and events, pages, frames, locators, page pools and Cloudflare challenge handling"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,9 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 homepage.workspace = true
-documentation.workspace = true
-keywords = ["camoufox", "juggler", "firefox", "automation", "cdp"]
-categories = ["web-programming", "asynchronous"]
+documentation = "https://docs.rs/camoufox-juggler"
+keywords = ["camoufox", "juggler", "firefox", "automation", "headless"]
+categories = ["web-programming", "asynchronous", "development-tools::testing"]
 
 [dependencies]
 camoufox-core.workspace = true

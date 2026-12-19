@@ -3,14 +3,17 @@
 All notable changes to camoufox-rust. Versions apply to every crate in the
 workspace.
 
-## [0.10.0] - Unreleased
+## [0.10.0] - 2026-12-19
 
-This release follows the December 2026 code review and works through the
-whole improvement plan in the README. It contains breaking API changes
+This release follows the December 2026 code review: bug fixes, robustness
+work, a friendlier API, a typed protocol layer and operational features
+(see the Roadmap in the README). It contains breaking API changes
 (see "Breaking changes").
 
 ### Fixed
 
+- macOS: locate the Camoufox binary and `properties.json` inside the
+  `.app` bundle (thanks @LeonAlvarez, #1).
 - Proxy-auth extension parsed its config twice and never answered the
   challenge; the proxy bypass list was ignored.
 - Extra HTTP headers were sent as `[name, value]` pairs instead of

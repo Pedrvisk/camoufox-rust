@@ -1,6 +1,6 @@
 [package]
 name = "camoufox-pkgman"
-description = "Camoufox browser package manager: GitHub releases, versions, install, addons"
+description = "Package manager for the Camoufox browser: fetch GitHub releases, pick compatible versions, install builds and manage Firefox addons"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,9 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 homepage.workspace = true
-documentation.workspace = true
-keywords = ["camoufox", "browser", "download", "github", "addons"]
-categories = ["web-programming"]
+documentation = "https://docs.rs/camoufox-pkgman"
+keywords = ["camoufox", "browser", "download", "installer", "addons"]
+categories = ["web-programming", "development-tools"]
 
 [dev-dependencies]
 tempfile.workspace = true

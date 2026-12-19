@@ -1,6 +1,6 @@
 [package]
 name = "camoufox-virtdisplay"
-description = "Xvfb virtual display management for camoufox-rust (Linux only)"
+description = "Xvfb virtual display management for running Camoufox headful on headless Linux servers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 homepage.workspace = true
-documentation.workspace = true
-keywords = ["camoufox", "xvfb", "virtual-display", "headless"]
+documentation = "https://docs.rs/camoufox-virtdisplay"
+keywords = ["camoufox", "xvfb", "virtual-display", "headless", "x11"]
 categories = ["os::linux-apis"]
 
 [dependencies]

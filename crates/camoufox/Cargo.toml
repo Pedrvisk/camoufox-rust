@@ -1,6 +1,6 @@
 [package]
 name = "camoufox"
-description = "Facade crate for camoufox-rust: LaunchOptions, PreparedLaunch, launch, proxy-auth. Inspired by camoufox-js (https://github.com/apify/camoufox-js) and Camoufox (https://github.com/daijro/camoufox)."
+description = "Rust port of Camoufox, the anti-detect Firefox: launch options builder, fingerprint and GeoIP setup, proxy auth, and a native Juggler driver for automation"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,9 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 homepage.workspace = true
-documentation.workspace = true
-keywords = ["camoufox", "antidetect", "fingerprint", "browser", "playwright"]
-categories = ["web-programming"]
+documentation = "https://docs.rs/camoufox"
+keywords = ["camoufox", "antidetect", "fingerprint", "browser", "scraping"]
+categories = ["web-programming", "asynchronous"]
 
 [dependencies]
 camoufox-core.workspace = true

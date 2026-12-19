@@ -1,6 +1,6 @@
 [package]
 name = "camoufox-core"
-description = "Pure domain layer for camoufox-rust: errors, OS types, mappings, fingerprints, config, locale"
+description = "Core domain types for camoufox-rust: fingerprint generation (BrowserForge), OS and screen mappings, locale/CLDR data, config and errors"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 homepage.workspace = true
-documentation.workspace = true
-keywords = ["camoufox", "fingerprint", "browserforge", "locale", "cldr"]
+documentation = "https://docs.rs/camoufox-core"
+keywords = ["camoufox", "fingerprint", "browserforge", "locale", "antidetect"]
 categories = ["web-programming"]
 
 [dependencies]

@@ -829,109 +829,48 @@ Implemented in this release:
     coordinate mouse events, no cross-origin frame access); the CLI's
     `camoufox launch --solve-cloudflare` wires it end-to-end
 
+28. **Auto-waiting selectors** — `page.locator(css)` re-queries on every
+    action and waits until the element is attached, visible, enabled and
+    editable before `click`, `fill`, `hover`, `press`, `text_content`…;
+    `page.wait_for_selector` and `ElementState` waits
+29. **Frames** — `page.frames()`, `page.frame_for_element(css)`,
+    `page.wait_for_frame(url)` and `Frame` handles with `evaluate`,
+    `content` and frame-scoped locators that click inside iframes
+30. **Popups** — `browser.popup_events()` yields pages opened by content
+    (`window.open`, `target=_blank`)
+31. **One proxy parser** — `ProxyConfig::parse` (built on `url`) handles
+    every spelling (credentials, percent-encoding, IPv6, socks5h/socks4a,
+    default ports) for the launcher, the auth extension, the driver and
+    the CLI
+32. **`LaunchOptions::builder()`** — chainable, validating builder for the
+    30+ launch options
+33. **Page pools** — `PagePool` / `session.page_pool(..)` reuse idle pages
+    across many URLs with caps on pages, idle pages and uses
+34. **Health checks & restarts** — `browser.health_check`,
+    `page.health_check` and `session.ensure_healthy`, which relaunches a
+    hung or crashed browser with the same persona
+35. **Per-persona metrics** — visits, blocks and Cloudflare challenges per
+    persona, persisted with the rotation state (`orchestrator.metrics()`)
+36. **Typed protocol & errors** — `protocol::commands` / `Connection::call`,
+    `protocol::events` / `Event::decode`, and `JugglerError` variants that
+    carry the method, message and timeout
+37. **`tracing` logging** — `browser{pid, version}` and `page{target}`
+    spans; reactor-driven Unix pipes for the transport
+38. **Robust install** — atomic, streamed browser installs; proxy
+    credentials kept in the launch profile with owner-only permissions;
+    cached GeoIP reader; SQLite off the async runtime
+39. **Examples & releases** — runnable programs in
+    `crates/camoufox-juggler/examples`, prebuilt CLI binaries for Linux,
+    macOS and Windows on every GitHub Release
+
 Ideas for future releases:
 
 - Drag & drop dispatch (`Page.dispatchDragEvent`)
 - HTTP basic auth credentials (`Browser.setHTTPCredentials`)
 - Online/offline emulation (`Browser.setOnlineOverride`)
-
-### Improvement plan
-
-Drawn up in the December 2026 code review, ordered by value for effort.
-Items marked ✅ are done.
-
-#### 1. Quick wins (high value, low effort)
-
-- ✅ **Dependencies:** `cargo update` plus `zip` 9, `quick-xml` 0.42,
-  `rusqlite` 0.44, `maxminddb` 0.34 and `indicatif` 0.18. `cargo audit` now
-  runs in CI. Ignored advisories live in `.cargo/audit.toml`, each with its
-  reason: `rsa` comes from the `sqlx` mysql driver and has no fix yet, and
-  `zip` 2.x comes from `veilus-fingerprint-data`, which only reads its own
-  embedded data.
-- ✅ **Real MSRV:** Rust 1.89, with a CI job on that version.
-- ✅ **Lean `camoufox-store`:** only `sqlite` is a default feature. The CLI
-  still ships every backend.
-- ✅ **Windows transport docs** fixed (`STARTUPINFO.lpReserved2`, not
-  `PW_PIPE_*`).
-- ✅ **Integration tests** are `#[ignore]`d (no more false green), with a
-  nightly workflow that runs `camoufox fetch` + `cargo test -- --ignored`.
-
-#### 2. Robustness
-
-- ✅ **Atomic install:** the release is downloaded and extracted into a
-  staging directory and swapped in with `rename` (the old install is kept
-  on failure; addons and the GeoIP database carry over). Downloads stream
-  straight to disk and 4xx errors are no longer retried.
-- ✅ **Proxy credentials:** the proxy-auth extension lives inside the
-  launch's profile with `0600` files instead of plaintext in the shared
-  `addons/` directory.
-- ✅ **GeoIP over SOCKS:** reqwest's `socks` feature is enabled.
-- ✅ **Popups:** `browser.popup_events()` yields pages opened by content
-  (`window.open`, `target=_blank`) instead of dropping their attach events.
-- ✅ **SQLite and GeoIP:** SQLite runs on `spawn_blocking` (profile saves are
-  a single transaction) and the GeoIP reader is cached instead of re-reading
-  the `.mmdb` on every launch.
-
-#### 3. API and developer experience
-
-- ✅ **Selectors:** `page.locator(css)` with auto-waiting `click`, `fill`,
-  `hover`, `press`, `text_content`, `is_visible`… plus
-  `page.wait_for_selector`, instead of clicking by coordinates.
-- ✅ **Frames:** `page.frames()`, `frame_for_element`, `wait_for_frame` and
-  `Frame` handles with `evaluate`, `content` and frame-scoped locators.
-- ✅ **Proxy:** a single `ProxyConfig::parse` built on the `url` crate
-  (percent-encoded credentials, IPv6, default ports) replaces the five
-  hand-written parsers.
-- ✅ **`LaunchOptions`:** `LaunchOptions::builder()` with chainable setters
-  (`os`, `locale`, `proxy`, `pref`, `geoip_auto`, `window`…) and a
-  validating `build()`; the public fields still work.
-- ✅ **`examples/`:** runnable examples for scraping, authenticated proxies,
-  the orchestrator, HAR and Cloudflare (`crates/camoufox-juggler/examples`).
-
-#### 4. Architecture
-
-- ✅ **`page.rs`:** split into `page/` modules (navigation, runtime, DOM,
-  network, media, dialogs) around a core with the page state and its event
-  loop; the public API is unchanged.
-- ✅ **Typed protocol:** `protocol::commands` (a `Command` trait plus serde
-  params/results, sent with `Connection::call`) and `protocol::events`
-  (decoded with `Event::decode`). Navigation, evaluation, DOM geometry,
-  page/context setup, proxy, viewport, screenshots, headers and response
-  bodies are typed, as are the frame, navigation, context and dialog
-  events behind the page state. Rarer commands (input dispatch,
-  screencast, permissions, downloads…) still use `send_command` and can
-  move over one at a time.
-- ✅ **Errors:** `JugglerError::Command { method, message, data }`,
-  `Evaluation { message, value }` and `Timeout { operation, after }` plus
-  `is_timeout()`, `is_stale_context()` and `method()` helpers, instead of
-  formatted strings.
-- ✅ **Logging:** the workspace logs through `tracing`. Juggler output is
-  nested in `browser{pid, version}` and `page{target}` spans, commands are
-  `trace` events, and the CLI uses `tracing-subscriber` with `RUST_LOG`.
-  Without a subscriber, events still reach `log` (env_logger and friends).
-- ✅ **Unix pipe:** `tokio::net::unix::pipe` instead of `tokio::fs::File`
-  (no blocking-pool threads), and a `\0` scan that reads each byte once and
-  drains consumed frames in one go. The frame cap went from 8 MiB to
-  256 MiB so large base64 screenshots fit.
-
-#### 5. New features
-
-- ✅ **Page pools:** `PagePool` (also `session.page_pool(..)` in the
-  orchestrator) hands out idle pages again, reset to `about:blank`, with
-  caps on concurrent pages, idle pages and uses per page.
-- ✅ **Health checks:** `browser.health_check(timeout)` and
-  `page.health_check(timeout)` return `Healthy { latency }`,
-  `Unresponsive` or `Dead`; `session.ensure_healthy(timeout)` kills a hung
-  or crashed browser and relaunches the same persona.
-- ✅ **Per-persona metrics:** `session.record(VisitOutcome::…)` counts
-  visits, blocks and Cloudflare challenges; closing the session merges
-  them (plus restarts and last use) into the store, and
-  `orchestrator.metrics()` returns `PersonaMetrics` with `block_rate()`,
-  `challenge_rate()` and `challenge_pass_rate()`.
-- ✅ **Releases:** pushing a `v*` tag runs `release.yml`, which builds the
-  CLI for Linux (x86_64, arm64), macOS (arm64, x86_64) and Windows and
-  attaches the archives and checksums to a GitHub Release with notes from
-  `CHANGELOG.md`. `publish.yml` (manual, dry run by default) runs
-  `cargo publish --workspace`; a real publish needs the
-  `CARGO_REGISTRY_TOKEN` secret. The workspace is at 0.10.0 and
-  `cargo publish --workspace --dry-run` passes.
+- Typed structs for the remaining protocol commands (input dispatch,
+  screencast, permissions, downloads)
+- Retire or rest personas automatically when their block rate climbs
+- `camoufox persona metrics` in the CLI
+- Browser pools in the orchestrator (reuse whole browsers across sessions)
+- Live browser tests in CI on macOS and Windows

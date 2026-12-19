@@ -1,6 +1,6 @@
 [package]
 name = "camoufox-cli"
-description = "CLI for camoufox-rust: fetch/prepare/launch, personas, stores and fingerprint verification"
+description = "Command-line tool for Camoufox: download and install the browser, launch it with realistic fingerprints, manage personas and stores, and verify fingerprints"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,9 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 homepage.workspace = true
-documentation.workspace = true
+documentation = "https://docs.rs/camoufox-cli"
 keywords = ["camoufox", "antidetect", "fingerprint", "browser", "cli"]
-categories = ["command-line-utilities"]
+categories = ["command-line-utilities", "web-programming"]
 
 [features]
 # The CLI ships every persona store backend; library users opt in through

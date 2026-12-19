@@ -1,6 +1,6 @@
 [package]
 name = "camoufox-store"
-description = "Pluggable persistence for camoufox personas and sessions: file, SQLite, MySQL and S3 providers"
+description = "Pluggable persistence for camoufox-rust personas and sessions, with file, SQLite, MySQL and S3 backends"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 homepage.workspace = true
-documentation.workspace = true
+documentation = "https://docs.rs/camoufox-store"
 keywords = ["camoufox", "persona", "storage", "sqlite", "s3"]
 categories = ["web-programming", "database"]
 

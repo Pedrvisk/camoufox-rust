@@ -1,6 +1,6 @@
 [package]
 name = "camoufox-webgl"
-description = "WebGL fingerprint sampling for camoufox-rust from the embedded SQLite database"
+description = "Realistic WebGL vendor/renderer fingerprint sampling for camoufox-rust, backed by an embedded SQLite dataset"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 homepage.workspace = true
-documentation.workspace = true
-keywords = ["camoufox", "webgl", "fingerprint"]
+documentation = "https://docs.rs/camoufox-webgl"
+keywords = ["camoufox", "webgl", "fingerprint", "gpu", "antidetect"]
 categories = ["web-programming"]
 
 [dependencies]
