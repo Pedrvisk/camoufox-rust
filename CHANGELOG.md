@@ -5,6 +5,25 @@ workspace.
 
 ## [Unreleased]
 
+### Added (automation)
+
+- New optional crate `camoufox-automation` for scheduled automations
+  written in Rhai. An automation is one `.rhai` file whose first statement
+  is `config(#{ ... })` (schedule, time zone, retries, timeout, persona,
+  vars, webhooks); it is read without running the script.
+- Schedules: cron with optional seconds and an IANA time zone, fixed
+  intervals (`every`) and single runs (`once`), with `next`/`upcoming`
+  previews and missed-slot listing.
+- Automation store with a SQLite backend (`automation.sqlite` in
+  `~/.cache/camoufox/automation`, or `CAMOUFOX_AUTOMATION_DIR`): scripts
+  with versions, runs, run events, artifacts, per-automation script state
+  and retention pruning.
+- Encrypted secrets (ChaCha20-Poly1305, key in `secret.key` or
+  `CAMOUFOX_AUTOMATION_KEY`) for tokens that scripts read with `secret()`.
+- `camoufox auto` in the CLI behind the new `automation` feature (off by
+  default): `validate`, `add`, `list`, `show`, `enable`, `disable`, `rm`,
+  `next` and `secret set|list|rm`.
+
 ### Fixed
 
 - Keyboard input never reached the page: key events were sent as

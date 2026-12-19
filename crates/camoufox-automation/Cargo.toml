@@ -1,0 +1,44 @@
+[package]
+name = "camoufox-automation"
+description = "Scheduled browser automations for camoufox-rust: Rhai scripts, cron/interval schedules, saved run history and an optional web dashboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/camoufox-automation"
+keywords = ["camoufox", "automation", "scheduler", "rhai", "cron"]
+categories = ["web-programming", "asynchronous"]
+
+[features]
+default = ["sqlite"]
+# Run history in a local SQLite file (the default backend).
+sqlite = ["dep:rusqlite"]
+
+[dependencies]
+camoufox-core.workspace = true
+camoufox.workspace = true
+camoufox-store.workspace = true
+camoufox-juggler.workspace = true
+tokio.workspace = true
+reqwest = { workspace = true, features = ["multipart"] }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+async-trait.workspace = true
+rand.workspace = true
+dirs.workspace = true
+rusqlite = { workspace = true, optional = true }
+rhai = { version = "1.27", features = ["sync", "serde"] }
+croner = "5.1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+chrono-tz = "0.10"
+chacha20poly1305 = "0.10"
+base64 = "0.22"
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

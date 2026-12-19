@@ -19,6 +19,8 @@ categories = ["command-line-utilities", "web-programming"]
 default = ["mysql", "s3"]
 mysql = ["camoufox-store/mysql"]
 s3 = ["camoufox-store/s3"]
+# `camoufox auto …`: scheduled Rhai automations (off by default).
+automation = ["dep:camoufox-automation", "dep:chrono"]
 
 [[bin]]
 name = "camoufox"
@@ -31,6 +33,8 @@ camoufox-geoip.workspace = true
 camoufox.workspace = true
 camoufox-store.workspace = true
 camoufox-juggler.workspace = true
+camoufox-automation = { workspace = true, optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"], optional = true }
 tokio.workspace = true
 serde_json.workspace = true
 clap.workspace = true

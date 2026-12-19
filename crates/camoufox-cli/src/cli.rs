@@ -137,6 +137,9 @@ enum Command {
         #[arg(long)]
         seed: Option<u64>,
     },
+    /// Scheduled automations written in Rhai (`camoufox auto --help`).
+    #[cfg(feature = "automation")]
+    Auto(crate::auto::AutoArgs),
     /// Manage persisted personas (stable identities keyed by seed).
     Persona {
         #[command(subcommand)]
@@ -373,6 +376,8 @@ async fn run(cli: Cli) -> Result<()> {
             verify_command(options).await
         }
         Command::Persona { action } => persona_command(action).await,
+        #[cfg(feature = "automation")]
+        Command::Auto(args) => crate::auto::run(args).await,
     }
 }
 

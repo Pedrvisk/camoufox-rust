@@ -8,6 +8,7 @@ members = [
     "crates/camoufox-virtdisplay",
     "crates/camoufox-store",
     "crates/camoufox-juggler",
+    "crates/camoufox-automation",
     "crates/camoufox",
     "crates/camoufox-cli",
 ]
@@ -35,6 +36,7 @@ camoufox-virtdisplay = { path = "crates/camoufox-virtdisplay", version = "0.10.0
 camoufox-store = { path = "crates/camoufox-store", version = "0.10.0" }
 camoufox-juggler = { path = "crates/camoufox-juggler", version = "0.10.0" }
 camoufox = { path = "crates/camoufox", version = "0.10.0" }
+camoufox-automation = { path = "crates/camoufox-automation", version = "0.10.0" }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "fs", "sync", "io-util", "net"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "socks"] }

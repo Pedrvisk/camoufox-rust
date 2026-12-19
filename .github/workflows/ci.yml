@@ -42,8 +42,14 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Clippy (CLI with automation)
+        run: cargo clippy -p camoufox-cli --features automation --all-targets -- -D warnings
+
       - name: Tests
         run: cargo test --workspace
+
+      - name: Tests (CLI with automation)
+        run: cargo test -p camoufox-cli --features automation
 
   msrv:
     name: MSRV (Rust 1.89)

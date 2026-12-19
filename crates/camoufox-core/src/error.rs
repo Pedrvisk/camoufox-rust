@@ -128,6 +128,9 @@ pub enum CamoufoxError {
     /// Generic IO failure.
     #[error("io error: {0}")]
     Io(String),
+    /// Automation failure (invalid `config()`, script error, schedule).
+    #[error("{0}")]
+    Automation(String),
 }
 
 impl From<std::io::Error> for CamoufoxError {
@@ -184,6 +187,7 @@ impl CamoufoxError {
             Self::Xml(_) => "XmlError",
             Self::Json(_) => "JsonError",
             Self::Io(_) => "IoError",
+            Self::Automation(_) => "AutomationError",
         }
     }
 

@@ -23,7 +23,8 @@ env:
   # Dependency order: each crate only depends on crates listed before it.
   CRATES: >-
     camoufox-core camoufox-pkgman camoufox-geoip camoufox-virtdisplay
-    camoufox-webgl camoufox camoufox-store camoufox-juggler camoufox-cli
+    camoufox-webgl camoufox camoufox-store camoufox-juggler camoufox-automation
+    camoufox-cli
 
 concurrency:
   group: publish-crates
