@@ -69,6 +69,14 @@ workspace.
   screenshot, price watcher, Telegram post, login with a secret, scrape to
   an API with multipart upload, Cloudflare check), each checked by the
   tests, and a full guide in `crates/camoufox-automation/README.md`.
+- Exporting the run history: `auto history --json` / `--csv` (with
+  `--since` / `--until` taking dates or ages, and `-n 0` for every run) and
+  `auto show-run --csv` for a run's timeline. CSV follows RFC 4180, times are
+  UTC. Library: `camoufox_automation::export`.
+- `auto prune --older-than <age>` deletes finished runs by age, ignoring the
+  `keep_*` settings; `--status` narrows it and `--dry-run` lists what would go
+  with the size of its files. Store trait: `prunable_runs` and `delete_runs`
+  (`prune_runs` is now built on them); `RunFilter` gains `since` / `until`.
 
 ### Fixed
 

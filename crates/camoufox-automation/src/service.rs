@@ -5,10 +5,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use camoufox_core::error::{CamoufoxError, Result};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{parse_config, validate_id};
-use crate::model::{AutomationRecord, Retention, Run, RunEvent, RunFilter};
+use crate::model::{AutomationRecord, Retention, Run, RunEvent, RunFilter, RunStatus};
 use crate::runner::{juggler_factory, DriverFactory, RunOptions};
 use crate::secrets::SecretBox;
 use crate::store::{self, AutomationStore};
@@ -22,6 +22,34 @@ pub enum AddOutcome {
     Updated,
     /// Same script as stored.
     Unchanged,
+}
+
+/// What [`AutomationService::prune_runs`] deletes.
+#[derive(Debug, Clone, Default)]
+pub struct PruneOptions {
+    /// Only runs of this automation (all automations when `None`).
+    pub automation_id: Option<String>,
+    /// Instead of each automation's `keep_*` settings, every finished run
+    /// created more than this long ago.
+    pub older_than: Option<SignedDuration>,
+    /// Only runs that ended with this status.
+    pub status: Option<RunStatus>,
+    /// Report what would go, delete nothing.
+    pub dry_run: bool,
+}
+
+/// What [`AutomationService::prune_runs`] deleted (or, in a dry run,
+/// would delete).
+#[derive(Debug, Clone, Default)]
+pub struct PruneReport {
+    /// The runs, newest first.
+    pub runs: Vec<Run>,
+    /// Their saved files.
+    pub files: usize,
+    /// Size of those files.
+    pub bytes: u64,
+    /// Nothing was deleted.
+    pub dry_run: bool,
 }
 
 /// Automations, their history and their secrets.
@@ -180,8 +208,8 @@ impl AutomationService {
             .store
             .list_runs(&RunFilter {
                 automation_id: Some(id.to_string()),
-                status: None,
-                limit: usize::MAX >> 1,
+                limit: usize::MAX,
+                ..Default::default()
             })
             .await?;
         for run in &runs {
@@ -197,28 +225,97 @@ impl AutomationService {
     /// following each automation's `keep_*` settings. Returns how many
     /// runs and files were deleted.
     pub async fn prune(&self, id: Option<&str>) -> Result<(usize, usize)> {
-        let automations = match id {
-            Some(id) => vec![self.get(id).await?],
-            None => self.list().await?,
-        };
+        let report = self
+            .prune_runs(&PruneOptions {
+                automation_id: id.map(str::to_string),
+                ..Default::default()
+            })
+            .await?;
+        Ok((report.runs.len(), report.files))
+    }
+
+    /// Deletes old runs and their files: by each automation's `keep_*`
+    /// settings, or by age with [`PruneOptions::older_than`]. Pinned and
+    /// unfinished runs always stay. With [`PruneOptions::dry_run`] it
+    /// only reports what would go.
+    pub async fn prune_runs(&self, opts: &PruneOptions) -> Result<PruneReport> {
+        if let Some(id) = &opts.automation_id {
+            self.get(id).await?;
+        }
         let now = Timestamp::now();
-        let (mut runs, mut files) = (0, 0);
-        for a in automations {
-            let pruned = self
-                .store
-                .prune_runs(&a.id, Retention::for_config(&a.config), now)
-                .await?;
-            for f in &pruned.artifacts {
-                if std::fs::remove_file(&f.path).is_ok() {
-                    files += 1;
+        let mut candidates: Vec<Run> = match opts.older_than {
+            Some(age) => {
+                if age.is_negative() {
+                    return Err(CamoufoxError::Automation(
+                        "prune: the age must not be negative".into(),
+                    ));
+                }
+                self.store
+                    .list_runs(&RunFilter {
+                        automation_id: opts.automation_id.clone(),
+                        status: opts.status,
+                        until: Some(now - age),
+                        limit: usize::MAX,
+                        ..Default::default()
+                    })
+                    .await?
+            }
+            None => {
+                let automations = match &opts.automation_id {
+                    Some(id) => vec![self.get(id).await?],
+                    None => self.list().await?,
+                };
+                let mut runs = Vec::new();
+                for a in automations {
+                    let ids = self
+                        .store
+                        .prunable_runs(&a.id, Retention::for_config(&a.config), now)
+                        .await?;
+                    for id in ids {
+                        if let Some(run) = self.store.get_run(&id).await? {
+                            runs.push(run);
+                        }
+                    }
+                }
+                runs
+            }
+        };
+        candidates.retain(|r| {
+            !r.pinned && r.status.is_finished() && opts.status.is_none_or(|s| s == r.status)
+        });
+        candidates.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(b.id.cmp(&a.id)));
+
+        let mut report = PruneReport {
+            dry_run: opts.dry_run,
+            ..Default::default()
+        };
+        if opts.dry_run {
+            for run in &candidates {
+                for a in self.store.list_artifacts(&run.id).await? {
+                    report.files += 1;
+                    report.bytes += a.bytes;
                 }
             }
-            for run_id in &pruned.run_ids {
-                let _ = std::fs::remove_dir(store::artifacts_dir().join(run_id));
-            }
-            runs += pruned.run_ids.len();
+            report.runs = candidates;
+            return Ok(report);
         }
-        Ok((runs, files))
+        if candidates.is_empty() {
+            return Ok(report);
+        }
+        let ids: Vec<String> = candidates.iter().map(|r| r.id.clone()).collect();
+        let pruned = self.store.delete_runs(&ids).await?;
+        for f in &pruned.artifacts {
+            if std::fs::remove_file(&f.path).is_ok() {
+                report.files += 1;
+                report.bytes += f.bytes;
+            }
+        }
+        for run_id in &pruned.run_ids {
+            let _ = std::fs::remove_dir(store::artifacts_dir().join(run_id));
+        }
+        candidates.retain(|r| pruned.run_ids.contains(&r.id));
+        report.runs = candidates;
+        Ok(report)
     }
 
     /// Turns scheduling on or off.

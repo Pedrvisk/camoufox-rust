@@ -36,6 +36,7 @@ emit("title", page.evaluate("document.title"));
 - [State between runs](#state-between-runs)
 - [Running on a schedule](#running-on-a-schedule)
 - [Run history](#run-history)
+- [Exporting the history](#exporting-the-history)
 - [Dry runs](#dry-runs)
 - [Webhooks](#webhooks)
 - [Running as a service](#running-as-a-service)
@@ -330,6 +331,39 @@ A run is `queued`, `running`, `succeeded`, `failed`, `timed_out`, `cancelled` or
 used. Old runs are deleted according to `keep_runs`, `keep_days` and
 `keep_failed_days`. Pinned runs are never deleted.
 
+## Exporting the history
+
+`auto history` and `auto show-run` can print JSON or CSV instead of a table, to
+load into a spreadsheet, a script or another database:
+
+```bash
+camoufox auto history --json -n 0 > runs.json            # every run (-n 0 = all)
+camoufox auto history price_watch --csv > price_watch.csv
+camoufox auto history --status failed --since 7d --csv   # failures of the last week
+camoufox auto history --since 2026-12-01 --until 2026-12-08 --json
+camoufox auto show-run <run-id> --json                   # run + timeline + files
+camoufox auto show-run <run-id> --csv > timeline.csv     # the timeline, one event per row
+```
+
+- `--since` and `--until` take a date (`2026-12-01`), a date and time
+  (`2026-12-01T08:00`, both in your local time zone), an RFC 3339 time
+  (`2026-12-01T08:00:00Z`) or an age back from now (`7d`, `12h`, `1h30m`). They
+  filter on when the run was created; `--until` excludes that instant.
+- JSON is the same record the store keeps: `history --json` prints an array of
+  runs, `show-run --json` an object with `run`, `events` and `artifacts`.
+- CSV has a header row and follows RFC 4180 (cells with commas, quotes or line
+  breaks are quoted). Run columns: `id`, `automation_id`, `status`, `trigger`,
+  `attempt`, `version`, `scheduled_for`, `created_at`, `started_at`,
+  `finished_at`, `duration_ms`, `persona_id`, `pinned`, `error`, `outputs`,
+  `result`. Timeline columns: `run_id`, `seq`, `at`, `kind`, `level`, `message`,
+  `duration_ms`, `data`. Nested values (`outputs`, `result`, `data`) are JSON text.
+- Times are always UTC (`2026-12-19T09:00:00.000Z`) in both formats, so exports
+  from different machines line up.
+- Secrets are masked in exports just like on screen: the store never holds them.
+
+From Rust, the same CSV comes from `camoufox_automation::export::runs_csv` and
+`events_csv`, and the runs themselves are `Serialize`.
+
 ## Dry runs
 
 `auto run --dry-run` runs the script, browser steps included, but sends nothing
@@ -435,6 +469,24 @@ deleted together with their screenshots. The daemon does this when it starts and
 every 6 hours. `camoufox auto prune [id]` does it right away. Pinned runs and runs
 still going are never deleted.
 
+`auto prune` can also clean up by age, ignoring the `keep_*` settings, and show
+what it would delete first:
+
+```bash
+camoufox auto prune --dry-run                                # what the keep_* settings would delete now
+camoufox auto prune --older-than 30d --dry-run               # list runs older than 30 days, delete nothing
+camoufox auto prune --older-than 30d                         # delete them, with their files
+camoufox auto prune price_watch --older-than 7d --status failed
+```
+
+- `--older-than <age>` (`30d`, `12h`, `1h30m`) deletes every finished run created
+  more than that long ago, whatever its status, unless `--status` narrows it.
+- `--status` (`succeeded`, `failed`, `timed_out`, `cancelled`, `interrupted`)
+  works with or without `--older-than`.
+- `--dry-run` prints each run it would delete and the total size of its files.
+- The output ends with how many runs and files were deleted and how much space
+  that freed. Pin a run (`auto pin`) to keep it through any prune.
+
 ## CLI reference
 
 All commands take `--store <spec>`: `sqlite`, `sqlite:<path>`, `memory` or
@@ -453,12 +505,12 @@ default is `$CAMOUFOX_AUTOMATION_STORE`, otherwise SQLite in the data folder.
 | `auto rm <id>` | Removes an automation and its history |
 | `auto run <file\|id> [--headed] [--var k=v] [--dry-run]` | Runs now and prints each step; exits with code 2 on failure. `--dry-run` sends no HTTP call or webhook, see [Dry runs](#dry-runs) |
 | `auto serve [--watch dir] [--concurrency N]` | The scheduler |
-| `auto history [id] [--status s] [-n 20]` | Past runs |
-| `auto show-run <run-id> [--json]` | Everything a run recorded |
+| `auto history [id] [--status s] [-n 20] [--since w] [--until w] [--json\|--csv]` | Past runs; `-n 0` = all. See [Exporting the history](#exporting-the-history) |
+| `auto show-run <run-id> [--json\|--csv]` | Everything a run recorded; `--csv` prints its timeline |
 | `auto logs <run-id> [--follow]` | A run's timeline |
 | `auto artifacts <run-id> [-o dir]` | Copies a run's files |
 | `auto pin <run-id>`, `auto unpin <run-id>` | Keeps a run forever, or not |
-| `auto prune [id]` | Deletes old runs now |
+| `auto prune [id] [--older-than age] [--status s] [--dry-run]` | Deletes old runs now, by the `keep_*` settings or by age, see [Old runs](#old-runs) |
 | `auto service install\|uninstall\|print` | Background service (systemd, launchd, Task Scheduler) |
 | `auto secret set\|list\|rm` | Secrets |
 

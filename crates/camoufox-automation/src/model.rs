@@ -300,7 +300,11 @@ pub struct RunFilter {
     pub automation_id: Option<String>,
     /// Only this status.
     pub status: Option<RunStatus>,
-    /// At most this many (newest first); 0 = 50.
+    /// Only runs created at or after this instant.
+    pub since: Option<Timestamp>,
+    /// Only runs created before this instant.
+    pub until: Option<Timestamp>,
+    /// At most this many (newest first); 0 = 50, `usize::MAX` = all.
     pub limit: usize,
 }
 

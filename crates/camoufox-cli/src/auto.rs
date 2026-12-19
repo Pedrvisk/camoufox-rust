@@ -109,17 +109,33 @@ enum AutoAction {
         /// Only this status (succeeded, failed, timed_out, cancelled, interrupted).
         #[arg(long)]
         status: Option<String>,
-        /// How many.
+        /// How many (0 = all).
         #[arg(short, long, default_value_t = 20)]
         n: usize,
+        /// Only runs started at or after this: a date (2026-12-01), a
+        /// date and time (2026-12-01T08:00), or an age (7d, 12h).
+        #[arg(long, value_name = "WHEN")]
+        since: Option<String>,
+        /// Only runs started before this (same forms as --since).
+        #[arg(long, value_name = "WHEN")]
+        until: Option<String>,
+        /// Print the runs as a JSON array (every field, UTC times).
+        #[arg(long, conflicts_with = "csv")]
+        json: bool,
+        /// Print the runs as CSV with a header row (UTC times).
+        #[arg(long)]
+        csv: bool,
     },
     /// Show everything a run recorded: steps, logs, HTTP calls, outputs, files.
     ShowRun {
         /// Run id (see `history`).
         run_id: String,
-        /// Print as JSON.
-        #[arg(long)]
+        /// Print the run, its timeline and its files as JSON.
+        #[arg(long, conflicts_with = "csv")]
         json: bool,
+        /// Print the run's timeline as CSV with a header row.
+        #[arg(long)]
+        csv: bool,
     },
     /// Print a run's timeline; --follow waits for new lines until it ends.
     Logs {
@@ -147,11 +163,23 @@ enum AutoAction {
         /// Run id.
         run_id: String,
     },
-    /// Delete old runs now, following each automation's keep_* settings
-    /// (the daemon also does this every 6 hours).
+    /// Delete old runs and their files now. Without --older-than it follows
+    /// each automation's keep_* settings (the daemon also does this every
+    /// 6 hours). Pinned and unfinished runs always stay.
     Prune {
         /// Only this automation.
         id: Option<String>,
+        /// Delete every run created more than this long ago (30d, 12h,
+        /// 1h30m), ignoring the keep_* settings.
+        #[arg(long, value_name = "AGE")]
+        older_than: Option<String>,
+        /// Only runs that ended with this status (succeeded, failed,
+        /// timed_out, cancelled, interrupted).
+        #[arg(long)]
+        status: Option<String>,
+        /// Only list what would be deleted.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Keep `auto serve` running in the background (systemd, launchd or
     /// Task Scheduler), started at login.
@@ -370,9 +398,52 @@ pub async fn run(args: AutoArgs) -> Result<()> {
             };
             camoufox_automation::scheduler::serve(svc, opts, shutdown).await?;
         }
-        AutoAction::Prune { id } => {
-            let (runs, files) = svc.prune(id.as_deref()).await?;
-            println!("deleted {runs} old run(s) and {files} file(s)");
+        AutoAction::Prune {
+            id,
+            older_than,
+            status,
+            dry_run,
+        } => {
+            let older_than = older_than
+                .map(|age| {
+                    camoufox_automation::duration::parse_duration(&age).and_then(|d| {
+                        SignedDuration::try_from(d).map_err(|e| {
+                            CamoufoxError::Automation(format!("--older-than '{age}': {e}"))
+                        })
+                    })
+                })
+                .transpose()?;
+            let report = svc
+                .prune_runs(&camoufox_automation::PruneOptions {
+                    automation_id: id,
+                    older_than,
+                    status: parse_status(status)?,
+                    dry_run,
+                })
+                .await?;
+            if dry_run {
+                for r in &report.runs {
+                    println!(
+                        "would delete {:<44} {:<12} {}",
+                        r.id,
+                        r.status.as_str(),
+                        local(r.created_at)
+                    );
+                }
+                println!(
+                    "dry run: {} run(s) and {} file(s) ({}) would be deleted",
+                    report.runs.len(),
+                    report.files,
+                    fmt_bytes(report.bytes)
+                );
+            } else {
+                println!(
+                    "deleted {} old run(s) and {} file(s) ({})",
+                    report.runs.len(),
+                    report.files,
+                    fmt_bytes(report.bytes)
+                );
+            }
         }
         AutoAction::Service { action } => service_command(action, spec_arg.as_deref())?,
         AutoAction::Run {
@@ -416,21 +487,33 @@ pub async fn run(args: AutoArgs) -> Result<()> {
                 std::process::exit(2);
             }
         }
-        AutoAction::History { id, status, n } => {
-            let status =
-                match status {
-                    Some(s) => Some(camoufox_automation::model::RunStatus::parse(&s).ok_or_else(
-                        || CamoufoxError::Automation(format!("unknown status '{s}'")),
-                    )?),
-                    None => None,
-                };
+        AutoAction::History {
+            id,
+            status,
+            n,
+            since,
+            until,
+            json,
+            csv,
+        } => {
+            let now = Timestamp::now();
             let runs = svc
                 .history(&camoufox_automation::model::RunFilter {
                     automation_id: id,
-                    status,
-                    limit: n,
+                    status: parse_status(status)?,
+                    since: since.as_deref().map(|w| parse_when(w, now)).transpose()?,
+                    until: until.as_deref().map(|w| parse_when(w, now)).transpose()?,
+                    limit: if n == 0 { usize::MAX } else { n },
                 })
                 .await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&runs)?);
+                return Ok(());
+            }
+            if csv {
+                print!("{}", camoufox_automation::export::runs_csv(&runs));
+                return Ok(());
+            }
             if runs.is_empty() {
                 println!("no runs yet");
             }
@@ -450,9 +533,16 @@ pub async fn run(args: AutoArgs) -> Result<()> {
                 );
             }
         }
-        AutoAction::ShowRun { run_id, json } => {
+        AutoAction::ShowRun { run_id, json, csv } => {
             let run = svc.run_details(&run_id).await?;
             let events = svc.events(&run_id, 0).await?;
+            if csv {
+                print!(
+                    "{}",
+                    camoufox_automation::export::events_csv(&run.id, &events)
+                );
+                return Ok(());
+            }
             let artifacts = svc.store().list_artifacts(&run_id).await?;
             if json {
                 println!(
@@ -550,6 +640,54 @@ pub async fn run(args: AutoArgs) -> Result<()> {
         },
     }
     Ok(())
+}
+
+fn parse_status(status: Option<String>) -> Result<Option<camoufox_automation::model::RunStatus>> {
+    status
+        .map(|s| {
+            camoufox_automation::model::RunStatus::parse(&s)
+                .ok_or_else(|| CamoufoxError::Automation(format!("unknown status '{s}'")))
+        })
+        .transpose()
+}
+
+/// `--since` / `--until`: an RFC 3339 instant, a local date or date and
+/// time, or an age back from now (`7d`, `12h`).
+fn parse_when(text: &str, now: Timestamp) -> Result<Timestamp> {
+    let text = text.trim();
+    if let Ok(t) = text.parse::<Timestamp>() {
+        return Ok(t);
+    }
+    if let Ok(dt) = text.parse::<jiff::civil::DateTime>() {
+        if let Ok(z) = dt.to_zoned_datetime(TimeZone::system()) {
+            return Ok(z.timestamp());
+        }
+    }
+    if let Ok(d) = text.parse::<jiff::civil::Date>() {
+        if let Ok(z) = d.to_zoned_datetime(TimeZone::system()) {
+            return Ok(z.timestamp());
+        }
+    }
+    if let Ok(age) = camoufox_automation::duration::parse_duration(text) {
+        if let Ok(age) = SignedDuration::try_from(age) {
+            if let Ok(t) = now.checked_sub(age) {
+                return Ok(t);
+            }
+        }
+    }
+    Err(CamoufoxError::Automation(format!(
+        "'{text}': expected a date (2026-12-01), a date and time (2026-12-01T08:00), \
+         an RFC 3339 time or an age (7d, 12h)"
+    )))
+}
+
+fn fmt_bytes(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1 << 30 => format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64),
+        b if b >= 1 << 20 => format!("{:.1} MiB", b as f64 / (1u64 << 20) as f64),
+        b if b >= 1 << 10 => format!("{:.1} KiB", b as f64 / 1024.0),
+        b => format!("{b} B"),
+    }
 }
 
 fn print_event(e: &camoufox_automation::model::RunEvent) {

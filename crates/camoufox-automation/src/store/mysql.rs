@@ -244,15 +244,22 @@ impl AutomationStore for MysqlAutomationStore {
 
     async fn list_runs(&self, filter: &RunFilter) -> Result<Vec<Run>> {
         let limit = if filter.limit == 0 { 50 } else { filter.limit }.min(i64::MAX as usize) as i64;
+        let since = filter.since.map(ts);
+        let until = filter.until.map(ts);
         let rows: Vec<String> = sqlx::query_scalar(
             "SELECT data FROM runs \
              WHERE (? IS NULL OR automation_id = ?) AND (? IS NULL OR status = ?) \
+               AND (? IS NULL OR created_at >= ?) AND (? IS NULL OR created_at < ?) \
              ORDER BY created_at DESC, id DESC LIMIT ?",
         )
         .bind(&filter.automation_id)
         .bind(&filter.automation_id)
         .bind(filter.status.map(|s| s.as_str()))
         .bind(filter.status.map(|s| s.as_str()))
+        .bind(&since)
+        .bind(&since)
+        .bind(&until)
+        .bind(&until)
         .bind(limit)
         .fetch_all(&self.pool)
         .await
@@ -446,12 +453,12 @@ impl AutomationStore for MysqlAutomationStore {
         Ok(n > 0)
     }
 
-    async fn prune_runs(
+    async fn prunable_runs(
         &self,
         automation_id: &str,
         retention: Retention,
         now: Timestamp,
-    ) -> Result<Pruned> {
+    ) -> Result<Vec<String>> {
         // MySQL has no LIMIT inside IN (subquery): pick the runs here.
         let ok_cutoff = ts(now - SignedDuration::from_hours(24 * (retention.keep_days as i64)));
         let failed_cutoff =
@@ -482,16 +489,33 @@ impl AutomationStore for MysqlAutomationStore {
                 doomed.push(id);
             }
         }
+        Ok(doomed)
+    }
+
+    async fn delete_runs(&self, run_ids: &[String]) -> Result<Pruned> {
+        let mut deleted = Vec::new();
         let mut artifacts = Vec::new();
-        let mut tx = self.pool.begin().await.map_err(|e| err("prune runs", e))?;
-        for id in &doomed {
+        let mut tx = self.pool.begin().await.map_err(|e| err("delete runs", e))?;
+        for id in run_ids {
+            // Pinned and unfinished runs are never deleted.
+            let row = sqlx::query("SELECT status, pinned FROM runs WHERE id = ? FOR UPDATE")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| err("delete runs", e))?;
+            let Some(row) = row else { continue };
+            let status: String = row.try_get("status").map_err(|e| err("delete runs", e))?;
+            let pinned: bool = row.try_get("pinned").map_err(|e| err("delete runs", e))?;
+            if pinned || status == "queued" || status == "running" {
+                continue;
+            }
             let rows = sqlx::query(
                 "SELECT id, run_id, kind, name, path, bytes, created_at FROM artifacts WHERE run_id = ?",
             )
             .bind(id)
             .fetch_all(&mut *tx)
             .await
-            .map_err(|e| err("prune runs", e))?;
+            .map_err(|e| err("delete runs", e))?;
             for r in &rows {
                 artifacts.push(row_artifact(r)?);
             }
@@ -504,12 +528,13 @@ impl AutomationStore for MysqlAutomationStore {
                     .bind(id)
                     .execute(&mut *tx)
                     .await
-                    .map_err(|e| err("prune runs", e))?;
+                    .map_err(|e| err("delete runs", e))?;
             }
+            deleted.push(id.clone());
         }
-        tx.commit().await.map_err(|e| err("prune runs", e))?;
+        tx.commit().await.map_err(|e| err("delete runs", e))?;
         Ok(Pruned {
-            run_ids: doomed,
+            run_ids: deleted,
             artifacts,
         })
     }

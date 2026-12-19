@@ -4,13 +4,13 @@
 
 use std::sync::Arc;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
-use camoufox_automation::model::{RunFilter, RunStatus};
+use camoufox_automation::model::{Artifact, RunFilter, RunStatus};
 use camoufox_automation::runner::RunOptions;
 use camoufox_automation::secrets::SecretBox;
 use camoufox_automation::store::AutomationStore;
-use camoufox_automation::AutomationService;
+use camoufox_automation::{AutomationService, PruneOptions};
 
 async fn exercise(store: Arc<dyn AutomationStore>) {
     let dir =
@@ -70,6 +70,111 @@ async fn exercise(store: Arc<dyn AutomationStore>) {
         svc.get_secret("tok").await.unwrap().as_deref(),
         Some("very-secret")
     );
+
+    // Export, date filters and prune by age, on runs made 40 days old.
+    let days_ago = |d: i64| Timestamp::now() - SignedDuration::from_hours(24 * d);
+    let mut old = Vec::new();
+    for (suffix, status, pinned) in [
+        ("old-ok", RunStatus::Succeeded, false),
+        ("old-failed", RunStatus::Failed, false),
+        ("old-pinned", RunStatus::Succeeded, true),
+    ] {
+        let mut r = last.clone();
+        r.id = format!("{id}-{suffix}");
+        r.status = status;
+        r.pinned = pinned;
+        r.created_at = days_ago(40);
+        r.started_at = Some(days_ago(40));
+        r.finished_at = Some(days_ago(40) + SignedDuration::from_secs(2));
+        r.error = (status == RunStatus::Failed).then(|| "boom, \"quoted\"\nline 2".into());
+        store.save_run(&r).await.unwrap();
+        old.push(r);
+    }
+    let file = std::env::temp_dir().join(format!("{id}-{}-shot.png", std::process::id()));
+    std::fs::write(&file, b"12345").unwrap();
+    store
+        .add_artifact(&Artifact {
+            id: format!("{id}-art"),
+            run_id: old[0].id.clone(),
+            kind: "screenshot".into(),
+            name: "shot".into(),
+            path: file.display().to_string(),
+            bytes: 5,
+            created_at: days_ago(40),
+        })
+        .await
+        .unwrap();
+    let filter = |since: Option<Timestamp>, until: Option<Timestamp>| RunFilter {
+        automation_id: Some(id.clone()),
+        since,
+        until,
+        limit: usize::MAX,
+        ..Default::default()
+    };
+    let recent = svc.history(&filter(Some(days_ago(1)), None)).await.unwrap();
+    assert_eq!(recent.len(), 3);
+    let older = svc.history(&filter(None, Some(days_ago(1)))).await.unwrap();
+    assert_eq!(older.len(), 3);
+    assert!(older.iter().all(|r| r.id.contains("-old-")));
+    let all = svc.history(&filter(None, None)).await.unwrap();
+    assert_eq!(all.len(), 6);
+    let csv = camoufox_automation::export::runs_csv(&all);
+    assert!(csv.starts_with("id,automation_id,status,trigger,"));
+    assert!(csv.contains("\"boom, \"\"quoted\"\"\nline 2\""));
+    let json: Vec<serde_json::Value> =
+        serde_json::from_str(&serde_json::to_string(&all).unwrap()).unwrap();
+    assert_eq!(json.len(), 6);
+    let events_csv = camoufox_automation::export::events_csv(&last.id, &events);
+    assert_eq!(events_csv.lines().count(), events.len() + 1);
+
+    let by_age = |status: Option<RunStatus>, dry_run: bool| PruneOptions {
+        automation_id: Some(id.clone()),
+        older_than: Some(SignedDuration::from_hours(24 * 30)),
+        status,
+        dry_run,
+    };
+    let preview = svc.prune_runs(&by_age(None, true)).await.unwrap();
+    assert_eq!(preview.runs.len(), 2, "pinned runs stay");
+    assert_eq!((preview.files, preview.bytes), (1, 5));
+    assert_eq!(svc.history(&filter(None, None)).await.unwrap().len(), 6);
+    assert!(file.exists());
+    let failed = svc
+        .prune_runs(&by_age(Some(RunStatus::Failed), false))
+        .await
+        .unwrap();
+    assert_eq!(failed.runs.len(), 1);
+    assert_eq!(failed.runs[0].id, old[1].id);
+    let rest = svc.prune_runs(&by_age(None, false)).await.unwrap();
+    assert_eq!(rest.runs.len(), 1);
+    assert_eq!((rest.files, rest.bytes), (1, 5));
+    assert!(!file.exists());
+    assert!(store.get_run(&old[0].id).await.unwrap().is_none());
+    assert!(store.list_artifacts(&old[0].id).await.unwrap().is_empty());
+    assert!(store.get_run(&old[2].id).await.unwrap().is_some());
+    // delete_runs skips pinned runs even when asked directly.
+    let skipped = store.delete_runs(&[old[2].id.clone()]).await.unwrap();
+    assert!(skipped.run_ids.is_empty());
+    svc.set_pinned(&old[2].id, false).await.unwrap();
+    assert_eq!(
+        svc.prune_runs(&by_age(None, false))
+            .await
+            .unwrap()
+            .runs
+            .len(),
+        1
+    );
+
+    // Retention dry run lists without deleting.
+    let preview = svc
+        .prune_runs(&PruneOptions {
+            automation_id: Some(id.clone()),
+            dry_run: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(preview.runs.len(), 1);
+    assert_eq!(svc.history(&filter(None, None)).await.unwrap().len(), 3);
 
     // Retention keeps the 2 newest.
     let (pruned, _) = svc.prune(Some(&id)).await.unwrap();

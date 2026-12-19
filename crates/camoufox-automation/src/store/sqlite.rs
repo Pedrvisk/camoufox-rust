@@ -265,14 +265,17 @@ impl AutomationStore for SqliteAutomationStore {
     async fn list_runs(&self, filter: &RunFilter) -> Result<Vec<Run>> {
         let automation = filter.automation_id.clone();
         let status = filter.status.map(status_str);
-        let limit = if filter.limit == 0 { 50 } else { filter.limit } as i64;
+        let since = filter.since.map(ts);
+        let until = filter.until.map(ts);
+        let limit = if filter.limit == 0 { 50 } else { filter.limit }.min(i64::MAX as usize) as i64;
         self.with_conn("list runs", move |conn| {
             let mut stmt = conn.prepare(
                 "SELECT data FROM runs \
                  WHERE (?1 IS NULL OR automation_id = ?1) AND (?2 IS NULL OR status = ?2) \
-                 ORDER BY created_at DESC, id DESC LIMIT ?3",
+                   AND (?3 IS NULL OR created_at >= ?3) AND (?4 IS NULL OR created_at < ?4) \
+                 ORDER BY created_at DESC, id DESC LIMIT ?5",
             )?;
-            let rows = stmt.query_map(params![automation, status, limit], |r| {
+            let rows = stmt.query_map(params![automation, status, since, until, limit], |r| {
                 r.get::<_, String>(0)
             })?;
             rows.map(|d| from_json(&d?)).collect()
@@ -469,35 +472,55 @@ impl AutomationStore for SqliteAutomationStore {
         .await
     }
 
-    async fn prune_runs(
+    async fn prunable_runs(
         &self,
         automation_id: &str,
         retention: Retention,
         now: Timestamp,
-    ) -> Result<Pruned> {
+    ) -> Result<Vec<String>> {
         let aid = automation_id.to_string();
         let ok_cutoff = ts(now - SignedDuration::from_hours(24 * (retention.keep_days as i64)));
         let failed_cutoff =
             ts(now - SignedDuration::from_hours(24 * (retention.keep_failed_days as i64)));
         let keep = retention.keep_runs as i64;
         self.with_conn("prune runs", move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM runs WHERE automation_id = ?1 AND pinned = 0 \
+                   AND status NOT IN ('queued', 'running') AND ( \
+                     (status = 'succeeded' AND created_at < ?2) \
+                  OR (status <> 'succeeded' AND created_at < ?3) \
+                  OR id NOT IN (SELECT id FROM runs WHERE automation_id = ?1 \
+                                ORDER BY created_at DESC, id DESC LIMIT ?4)) \
+                 ORDER BY created_at DESC, id DESC",
+            )?;
+            let rows = stmt.query_map(params![aid, ok_cutoff, failed_cutoff, keep], |r| {
+                r.get::<_, String>(0)
+            })?;
+            rows.collect::<rusqlite::Result<_>>()
+        })
+        .await
+    }
+
+    async fn delete_runs(&self, run_ids: &[String]) -> Result<Pruned> {
+        let ids = run_ids.to_vec();
+        self.with_conn("delete runs", move |conn| {
             let tx = conn.transaction()?;
-            let doomed: Vec<String> = {
-                let mut stmt = tx.prepare(
-                    "SELECT id FROM runs WHERE automation_id = ?1 AND pinned = 0 \
-                       AND status NOT IN ('queued', 'running') AND ( \
-                         (status = 'succeeded' AND created_at < ?2) \
-                      OR (status <> 'succeeded' AND created_at < ?3) \
-                      OR id NOT IN (SELECT id FROM runs WHERE automation_id = ?1 \
-                                    ORDER BY created_at DESC, id DESC LIMIT ?4))",
-                )?;
-                let rows = stmt.query_map(params![aid, ok_cutoff, failed_cutoff, keep], |r| {
-                    r.get::<_, String>(0)
-                })?;
-                rows.collect::<rusqlite::Result<_>>()?
-            };
+            let mut deleted = Vec::new();
             let mut artifacts = Vec::new();
-            for id in &doomed {
+            for id in &ids {
+                // Pinned and unfinished runs are never deleted.
+                let deletable: bool = tx
+                    .query_row(
+                        "SELECT pinned = 0 AND status NOT IN ('queued', 'running') \
+                         FROM runs WHERE id = ?1",
+                        [id],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .unwrap_or(false);
+                if !deletable {
+                    continue;
+                }
                 {
                     let mut stmt = tx.prepare(
                         "SELECT id, run_id, kind, name, path, bytes, created_at FROM artifacts WHERE run_id = ?1",
@@ -510,10 +533,11 @@ impl AutomationStore for SqliteAutomationStore {
                 tx.execute("DELETE FROM artifacts WHERE run_id = ?1", [id])?;
                 tx.execute("DELETE FROM run_events WHERE run_id = ?1", [id])?;
                 tx.execute("DELETE FROM runs WHERE id = ?1", [id])?;
+                deleted.push(id.clone());
             }
             tx.commit()?;
             Ok(Pruned {
-                run_ids: doomed,
+                run_ids: deleted,
                 artifacts,
             })
         })

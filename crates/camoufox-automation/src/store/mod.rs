@@ -112,6 +112,22 @@ pub trait AutomationStore: Send + Sync {
     /// Deletes a secret; returns whether it existed.
     async fn delete_secret(&self, name: &str) -> Result<bool>;
 
+    /// Ids of the runs of `automation_id` beyond `retention`, newest
+    /// first (pinned and unfinished runs are never listed). Deletes
+    /// nothing: `auto prune --dry-run` shows these.
+    async fn prunable_runs(
+        &self,
+        automation_id: &str,
+        retention: Retention,
+        now: Timestamp,
+    ) -> Result<Vec<String>>;
+
+    /// Deletes these runs with their events and artifact records, in one
+    /// transaction. Pinned, unfinished and unknown runs are skipped.
+    /// Returns the deleted ids and their artifacts so the caller can
+    /// remove the files.
+    async fn delete_runs(&self, run_ids: &[String]) -> Result<Pruned>;
+
     /// Deletes runs of `automation_id` beyond `retention` (pinned and
     /// unfinished runs stay). Returns the deleted run ids and their
     /// artifacts so the caller can remove the files.
@@ -120,7 +136,13 @@ pub trait AutomationStore: Send + Sync {
         automation_id: &str,
         retention: Retention,
         now: Timestamp,
-    ) -> Result<Pruned>;
+    ) -> Result<Pruned> {
+        let ids = self.prunable_runs(automation_id, retention, now).await?;
+        if ids.is_empty() {
+            return Ok(Pruned::default());
+        }
+        self.delete_runs(&ids).await
+    }
 }
 
 /// Opens a store from a spec (see the module docs).
