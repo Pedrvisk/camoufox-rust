@@ -41,6 +41,7 @@ emit("title", page.evaluate("document.title"));
 - [Old runs](#old-runs)
 - [CLI reference](#cli-reference)
 - [Examples](#examples)
+- [MySQL or MariaDB](#mysql-or-mariadb)
 - [Using it from Rust](#using-it-from-rust)
 
 ## Getting started
@@ -406,8 +407,9 @@ still going are never deleted.
 
 ## CLI reference
 
-All commands take `--store <spec>` (`sqlite`, `sqlite:<path>` or `memory`; the
-default is `$CAMOUFOX_AUTOMATION_STORE`, otherwise SQLite in the data folder).
+All commands take `--store <spec>`: `sqlite`, `sqlite:<path>`, `memory` or
+`mysql://user:pass@host/db` (see [MySQL or MariaDB](#mysql-or-mariadb)). The
+default is `$CAMOUFOX_AUTOMATION_STORE`, otherwise SQLite in the data folder.
 
 | Command | What it does |
 |---|---|
@@ -451,6 +453,24 @@ Ready-to-edit scripts are in [`examples/automation/`](../../examples/automation/
 | [`cloudflare_check.rhai`](../../examples/automation/cloudflare_check.rhai) | A proxy, a fingerprint OS and `solve_cloudflare` |
 
 Try one with `camoufox auto run examples/automation/hello_http.rhai`.
+
+## MySQL or MariaDB
+
+SQLite is the default and needs no setup. To keep automations and run history in
+MySQL or MariaDB instead, for example to share them between machines, build the
+CLI with the `automation-mysql` feature and point the store at the database:
+
+```bash
+cargo install camoufox-cli --features automation-mysql
+export CAMOUFOX_AUTOMATION_STORE="mysql://user:pass@db.example.com:3306/camoufox"
+camoufox auto list            # tables are created on first use
+```
+
+`--store mysql://…` works too, for one command. Screenshots and other run files
+stay on disk in the data folder of the machine that ran the automation. Secrets
+are encrypted before they reach the database, so every machine that runs them
+needs the same key: copy `secret.key` or set `CAMOUFOX_AUTOMATION_KEY`. Run only
+one `auto serve` per database, since the daemon lock is a local file.
 
 ## Using it from Rust
 

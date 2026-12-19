@@ -51,6 +51,45 @@ jobs:
       - name: Tests (CLI with automation)
         run: cargo test -p camoufox-cli --features automation
 
+  automation-mysql:
+    name: Automation store (MySQL)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: camoufox_test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -proot"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-mysql-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-mysql-
+
+      - name: Clippy (automation with MySQL)
+        run: cargo clippy -p camoufox-automation -p camoufox-cli --features camoufox-cli/automation-mysql --all-targets -- -D warnings
+
+      - name: Store tests against MySQL
+        env:
+          CAMOUFOX_TEST_MYSQL_URL: mysql://root:root@127.0.0.1:3306/camoufox_test
+        run: cargo test -p camoufox-automation --features mysql --test store_backends
+
   msrv:
     name: MSRV (Rust 1.89)
     runs-on: ubuntu-latest

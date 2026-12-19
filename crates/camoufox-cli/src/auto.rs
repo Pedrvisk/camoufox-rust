@@ -11,7 +11,7 @@ use clap::{Args, Subcommand};
 
 #[derive(Args)]
 pub struct AutoArgs {
-    /// Automation store (sqlite[:<path>], memory). Default:
+    /// Automation store (sqlite[:<path>], memory, mysql://user:pass@host/db). Default:
     /// $CAMOUFOX_AUTOMATION_STORE or sqlite in the data directory.
     #[arg(long, global = true)]
     store: Option<String>,

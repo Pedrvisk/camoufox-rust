@@ -61,6 +61,10 @@ workspace.
   does it on demand.
 - `camoufox auto service install|uninstall|print`: runs `auto serve` in the
   background with systemd (user unit), launchd or Task Scheduler.
+- Optional MySQL / MariaDB automation store (feature `mysql`; CLI feature
+  `automation-mysql`): `--store mysql://user:pass@host/db` or
+  `CAMOUFOX_AUTOMATION_STORE`. Tables are created on first use; CI runs the
+  store tests against MySQL 8.4.
 - Seven example automations in `examples/automation/` (API call, daily
   screenshot, price watcher, Telegram post, login with a secret, scrape to
   an API with multipart upload, Cloudflare check), each checked by the

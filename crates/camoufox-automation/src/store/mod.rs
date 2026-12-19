@@ -15,6 +15,10 @@ use crate::model::{
     Artifact, AutomationRecord, Pruned, Retention, Run, RunEvent, RunFilter, RunStatus,
 };
 
+#[cfg(feature = "mysql")]
+mod mysql;
+#[cfg(feature = "mysql")]
+pub use mysql::MysqlAutomationStore;
 #[cfg(feature = "sqlite")]
 mod sqlite;
 #[cfg(feature = "sqlite")]
@@ -143,9 +147,17 @@ pub async fn open(spec: &str) -> Result<Box<dyn AutomationStore>> {
             ));
         }
     }
-    if spec.starts_with("mysql:") {
+    if spec.starts_with("mysql:") || spec.starts_with("mariadb:") {
+        #[cfg(feature = "mysql")]
+        {
+            let url = spec.replacen("mariadb:", "mysql:", 1);
+            return Ok(Box::new(MysqlAutomationStore::connect(&url).await?));
+        }
+        #[cfg(not(feature = "mysql"))]
         return Err(CamoufoxError::Storage(
-            "the mysql automation store needs the `mysql` feature".into(),
+            "the mysql automation store needs the `mysql` feature \
+             (cargo install camoufox-cli --features automation-mysql)"
+                .into(),
         ));
     }
     Err(CamoufoxError::Storage(format!(

@@ -17,6 +17,7 @@ categories = ["web-programming", "asynchronous"]
 default = ["sqlite"]
 # Run history in a local SQLite file (the default backend).
 sqlite = ["dep:rusqlite"]
+mysql = ["dep:sqlx"]
 
 [dependencies]
 camoufox-core.workspace = true
@@ -40,6 +41,7 @@ chrono-tz = "0.10"
 chacha20poly1305 = "0.10"
 base64 = "0.22"
 hmac = "0.12"
+sqlx = { version = "0.8", optional = true, default-features = false, features = ["runtime-tokio", "tls-rustls", "mysql"] }
 sha2 = "0.10"
 
 [dev-dependencies]
