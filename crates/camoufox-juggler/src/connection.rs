@@ -62,7 +62,13 @@ impl Connection {
         let (tx, rx) = mpsc::unbounded_channel();
         {
             let mut subscribers = self.inner.subscribers.lock().unwrap();
-            subscribers.insert(session_id.to_string(), tx.clone());
+            // Checked under the lock: the reader marks the connection closed
+            // before clearing `subscribers`, so a subscriber registered here
+            // is either cleared by the reader or never registered at all
+            // (its stream then ends right after the backlog replay).
+            if !self.is_closed() {
+                subscribers.insert(session_id.to_string(), tx.clone());
+            }
             // Replay backlog for this session, preserving order.
             let mut backlog = self.inner.backlog.lock().unwrap();
             let mut remaining = VecDeque::new();
@@ -128,9 +134,11 @@ impl Connection {
         Ok(())
     }
 
-    /// Fails all pending commands (shutdown path).
+    /// Marks the connection closed (shutdown path) and ends every event
+    /// stream handed out by [`Connection::subscribe`].
     pub fn mark_closed(&self) {
         self.inner.closed.store(true, Ordering::Release);
+        self.inner.subscribers.lock().unwrap().clear();
     }
 }
 
@@ -181,6 +189,9 @@ async fn read_loop(read: tokio::fs::File, inner: Arc<ConnectionInner>) {
         }
     }
     inner.closed.store(true, Ordering::Release);
+    // Drop every event sender so subscribers see the end of their stream
+    // (`recv()` → `None`) instead of waiting for a timeout.
+    inner.subscribers.lock().unwrap().clear();
     let pending: Vec<oneshot::Sender<Value>> = {
         let mut map = inner.pending.lock().unwrap();
         map.drain().map(|(_, sender)| sender).collect()
@@ -220,11 +231,12 @@ fn dispatch(inner: Arc<ConnectionInner>, message: Value) {
         session_id: session_id.clone(),
     };
 
-    let route = {
-        let subscribers = inner.subscribers.lock().unwrap();
-        subscribers.get(&session_id).cloned()
-    };
-    match route {
+    // Keep the subscribers lock while touching the backlog: `subscribe`
+    // takes the same locks in the same order, so an event is either routed
+    // to a subscriber or backlogged *before* that subscriber drains the
+    // backlog, never stranded in between.
+    let subscribers = inner.subscribers.lock().unwrap();
+    match subscribers.get(&session_id) {
         Some(sender) => {
             let _ = sender.send(event);
         }
@@ -236,5 +248,68 @@ fn dispatch(inner: Arc<ConnectionInner>, message: Value) {
             }
             backlog.push_back(event);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(crate) mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    /// A connection whose browser side is driven by the test: returns the
+    /// connection and the writer feeding its read loop.
+    pub(crate) fn test_connection() -> (Connection, tokio::fs::File) {
+        let (to_conn_read, to_conn_write) = nix::unistd::pipe().unwrap();
+        let (_from_conn_read, from_conn_write) = nix::unistd::pipe().unwrap();
+        // Keep the read end of the command pipe alive for the test's
+        // duration by leaking it (writes would otherwise fail with EPIPE).
+        std::mem::forget(_from_conn_read);
+        let connection = Connection::new(
+            tokio::fs::File::from(std::fs::File::from(from_conn_write)),
+            tokio::fs::File::from(std::fs::File::from(to_conn_read)),
+        );
+        let feeder = tokio::fs::File::from(std::fs::File::from(to_conn_write));
+        (connection, feeder)
+    }
+
+    async fn send_event(feeder: &mut tokio::fs::File, session: &str, method: &str) {
+        let frame = serde_json::json!({"method": method, "sessionId": session, "params": {}});
+        let mut bytes = serde_json::to_vec(&frame).unwrap();
+        bytes.push(0);
+        feeder.write_all(&bytes).await.unwrap();
+        feeder.flush().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn early_events_are_replayed_then_routed() {
+        let (connection, mut feeder) = test_connection();
+        send_event(&mut feeder, "s1", "Early.one").await;
+        send_event(&mut feeder, "s1", "Early.two").await;
+        // Let the reader backlog both events.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut events = connection.subscribe("s1");
+        send_event(&mut feeder, "s1", "Late.three").await;
+        for expected in ["Early.one", "Early.two", "Late.three"] {
+            let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(event.method, expected);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn subscribers_see_end_of_stream_when_pipe_closes() {
+        let (connection, feeder) = test_connection();
+        let mut events = connection.subscribe("s1");
+        drop(feeder);
+        let end = tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .expect("stream should end, not hang");
+        assert!(end.is_none());
+        assert!(connection.is_closed());
+        // Subscribing after close yields a finished stream right away.
+        let mut late = connection.subscribe("s2");
+        assert!(late.recv().await.is_none());
     }
 }

@@ -32,12 +32,18 @@ pub async fn launch_with_juggler(options: &LaunchOptions) -> Result<JugglerBrows
     let prepared = prepare(&options).await?;
 
     // Profile: persistent (session keep-alive) or fresh temp directory.
-    let profile_dir = camoufox::launch::resolve_profile_dir(options.persistent_profile.as_deref())?;
+    // A temporary profile is removed when the browser closes (or when an
+    // error below drops it); a persistent one is left in place.
+    let profile = camoufox::launch::ProfileDir::resolve(options.persistent_profile.as_deref())?;
+    let profile_dir = profile.path().to_path_buf();
     camoufox::launch::materialize_user_js(&profile_dir, &prepared.firefox_user_prefs)?;
 
-    let transport =
-        spawn_with_juggler_pipe(&prepared, &profile_dir, headless, &options.args).await?;
+    // `prepared.args` already carries `options.args`; passing them again as
+    // extra args would hand every argument to the browser twice.
+    let transport = spawn_with_juggler_pipe(&prepared, &profile_dir, headless, &[]).await?;
     let ready = transport.ready.clone();
+    // From here on, any early return drops `child`, which kills the browser
+    // (kill-on-drop), so a failed launch never leaves an orphaned process.
     let mut child = transport.child;
     let connection = Arc::new(Connection::new(transport.write, transport.read));
     wait_ready(&mut child, &ready, READY_TIMEOUT).await?;
@@ -62,7 +68,14 @@ pub async fn launch_with_juggler(options: &LaunchOptions) -> Result<JugglerBrows
         )
         .await?;
 
-    let browser = JugglerBrowser::new(child, prepared, virtual_display, connection, persistent);
+    let browser = JugglerBrowser::new(
+        child,
+        prepared,
+        virtual_display,
+        connection,
+        persistent,
+        profile,
+    );
 
     // Proxy with credentials: native Juggler proxy configuration.
     if let Some(proxy) = options.proxy.as_ref() {

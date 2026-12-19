@@ -117,7 +117,7 @@ pub struct WebSocketFrame {
 /// Obtained from [`crate::page::JugglerPage::network_events`]. Every event
 /// observed after subscription is delivered in order.
 pub struct NetworkEvents {
-    events: UnboundedReceiver<Event>,
+    pub(crate) events: UnboundedReceiver<Event>,
 }
 
 impl NetworkEvents {

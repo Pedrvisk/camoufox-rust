@@ -53,7 +53,8 @@ pub struct OrchestratorOptions {
     pub store_spec: String,
     /// Rotation policy applied before each session.
     pub policy: RotationPolicy,
-    /// Maximum concurrent browsers.
+    /// Maximum concurrent browsers (`0` = unlimited). Launches beyond the
+    /// limit wait until a running session is closed or dropped.
     pub concurrency: usize,
 }
 
@@ -89,6 +90,8 @@ pub struct OrchestratedSession {
     /// The domain the session was launched for, when any.
     pub domain: Option<String>,
     orchestrator: Arc<OrchestratorInner>,
+    /// Concurrency slot, released when the session is closed or dropped.
+    _permit: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl OrchestratedSession {
@@ -115,8 +118,13 @@ impl OrchestratedSession {
 
 struct OrchestratorInner {
     options: OrchestratorOptions,
-    /// Runtime mutex over the persistent bookkeeping.
+    /// The persona store, opened once and shared by every session.
+    store: PersonaStore,
+    /// Runtime mutex over the persistent bookkeeping. Held for the whole
+    /// persona selection so concurrent launches decide one at a time.
     bookkeeping: tokio::sync::Mutex<RotationBookkeeping>,
+    /// Limits the number of live sessions (`options.concurrency`).
+    slots: Arc<tokio::sync::Semaphore>,
 }
 
 /// Pool of persona-driven browser sessions.
@@ -127,11 +135,19 @@ pub struct Orchestrator {
 impl Orchestrator {
     /// Creates the orchestrator, loading persisted rotation state.
     pub async fn new(options: OrchestratorOptions) -> Result<Self> {
-        let bookkeeping = load_bookkeeping(&options.store_spec).await?;
+        let store = PersonaStore::new(open_store(&options.store_spec).await?);
+        let bookkeeping = load_bookkeeping(&store).await?;
+        let permits = if options.concurrency == 0 {
+            tokio::sync::Semaphore::MAX_PERMITS
+        } else {
+            options.concurrency
+        };
         Ok(Self {
             inner: Arc::new(OrchestratorInner {
                 options,
+                store,
                 bookkeeping: tokio::sync::Mutex::new(bookkeeping),
+                slots: Arc::new(tokio::sync::Semaphore::new(permits)),
             }),
         })
     }
@@ -152,6 +168,13 @@ impl Orchestrator {
     }
 
     async fn launch_inner(&self, domain: Option<&str>) -> Result<OrchestratedSession> {
+        let permit = self
+            .inner
+            .slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|e| CamoufoxError::Juggler(format!("orchestrator closed: {e}")))?;
         let persona = self.inner.select_persona(domain).await?;
         let mut options = self.inner.options.base_options.clone();
         options.persona = Some(persona.clone());
@@ -163,6 +186,7 @@ impl Orchestrator {
             persona,
             domain: domain.map(str::to_string),
             orchestrator: self.inner.clone(),
+            _permit: permit,
         })
     }
 }
@@ -171,12 +195,16 @@ impl OrchestratorInner {
     /// Applies the rotation policy and returns the persona to run as,
     /// generating and persisting a new one when required.
     async fn select_persona(&self, domain: Option<&str>) -> Result<PersonaRecord> {
-        let store = PersonaStore::new(open_store(&self.options.store_spec).await?);
+        let store = &self.store;
+        // Hold the bookkeeping lock for the whole selection so concurrent
+        // launches don't decide on the same stale state.
+        let bookkeeping = self.bookkeeping.lock().await;
         let ids: Vec<String> = store
             .list()
             .await?
             .into_iter()
             .map(|summary| summary.id)
+            .filter(|id| id != BOOKKEEPING_PERSONA_ID)
             .collect();
         let pool: Vec<PersonaRecord> =
             futures_util::future::try_join_all(ids.iter().map(|id| store.load(id)))
@@ -185,7 +213,6 @@ impl OrchestratorInner {
                 .flatten()
                 .collect();
 
-        let bookkeeping = self.bookkeeping.lock().await;
         let current = pool.first().cloned();
         let state = bookkeeping.to_rotation_state();
         let ctx = RotationContext {
@@ -196,15 +223,14 @@ impl OrchestratorInner {
             persona_domains: &bookkeeping.persona_domains,
         };
         let decision = self.options.policy.decide(&ctx);
-        drop(bookkeeping);
 
-        match decision {
+        let selected = match decision {
             RotationDecision::Keep { persona_id } | RotationDecision::Rotate { persona_id, .. } => {
                 match store.load(&persona_id).await? {
                     Some(record) => Ok(record),
                     // Rotation picked a persona that vanished: fall back to
                     // the first pool entry or generate.
-                    None => self.generate_fallback(&store, domain).await,
+                    None => self.generate_fallback(store, domain).await,
                 }
             }
             RotationDecision::Generate { suggested_id, .. } => {
@@ -214,7 +240,9 @@ impl OrchestratorInner {
                     .await?;
                 Ok(record)
             }
-        }
+        };
+        drop(bookkeeping);
+        selected
     }
 
     async fn generate_fallback(
@@ -231,7 +259,6 @@ impl OrchestratorInner {
 
     /// Records a session use and persists the state.
     async fn record_use(&self, persona_id: &str, domain: Option<&str>) -> Result<()> {
-        let store_spec = self.options.store_spec.clone();
         let mut bookkeeping = self.bookkeeping.lock().await;
         *bookkeeping.uses.entry(persona_id.to_string()).or_insert(0) += 1;
         if let Some(domain) = domain {
@@ -246,7 +273,7 @@ impl OrchestratorInner {
         }
         let snapshot = bookkeeping.clone();
         drop(bookkeeping);
-        persist_bookkeeping(&store_spec, &snapshot).await
+        persist_bookkeeping(&self.store, &snapshot).await
     }
 }
 
@@ -265,8 +292,7 @@ fn fingerprint_request(options: &LaunchOptions) -> camoufox_core::fingerprint::F
 }
 
 /// Loads the persisted bookkeeping from the persona store metadata.
-async fn load_bookkeeping(store_spec: &str) -> Result<RotationBookkeeping> {
-    let store = PersonaStore::new(open_store(store_spec).await?);
+async fn load_bookkeeping(store: &PersonaStore) -> Result<RotationBookkeeping> {
     match store.load(BOOKKEEPING_PERSONA_ID).await? {
         Some(record) => {
             // Recover the bookkeeping from the record's metadata.
@@ -289,8 +315,10 @@ async fn load_bookkeeping(store_spec: &str) -> Result<RotationBookkeeping> {
 }
 
 /// Persists the bookkeeping into the persona store metadata.
-async fn persist_bookkeeping(store_spec: &str, bookkeeping: &RotationBookkeeping) -> Result<()> {
-    let store = PersonaStore::new(open_store(store_spec).await?);
+async fn persist_bookkeeping(
+    store: &PersonaStore,
+    bookkeeping: &RotationBookkeeping,
+) -> Result<()> {
     let mut record = match store.load(BOOKKEEPING_PERSONA_ID).await? {
         Some(record) => record,
         None => {
@@ -311,6 +339,52 @@ async fn persist_bookkeeping(store_spec: &str, bookkeeping: &RotationBookkeeping
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn bookkeeping_record_never_joins_the_pool() {
+        let orchestrator = Orchestrator::new(OrchestratorOptions {
+            base_options: LaunchOptions::default(),
+            store_spec: "memory".into(),
+            policy: RotationPolicy::None,
+            concurrency: 2,
+        })
+        .await
+        .unwrap();
+        let inner = &orchestrator.inner;
+
+        // First selection generates a persona; recording its use writes the
+        // bookkeeping record into the same store.
+        let first = inner.select_persona(None).await.unwrap();
+        inner.record_use(&first.id, None).await.unwrap();
+        assert!(inner
+            .store
+            .load(BOOKKEEPING_PERSONA_ID)
+            .await
+            .unwrap()
+            .is_some());
+
+        // "__rotation_state__" sorts before lowercase ids; it must not be
+        // picked as the current persona.
+        for _ in 0..3 {
+            let selected = inner.select_persona(None).await.unwrap();
+            assert_ne!(selected.id, BOOKKEEPING_PERSONA_ID);
+            assert_eq!(selected.id, first.id);
+        }
+        assert_eq!(inner.bookkeeping.lock().await.uses.get(&first.id), Some(&1));
+    }
+
+    #[tokio::test]
+    async fn concurrency_limits_slots() {
+        let orchestrator = Orchestrator::new(OrchestratorOptions {
+            base_options: LaunchOptions::default(),
+            store_spec: "memory".into(),
+            policy: RotationPolicy::None,
+            concurrency: 2,
+        })
+        .await
+        .unwrap();
+        assert_eq!(orchestrator.inner.slots.available_permits(), 2);
+    }
 
     #[test]
     fn bookkeeping_roundtrips_through_metadata() {

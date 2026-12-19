@@ -98,6 +98,17 @@ pub fn proxy_options(
     params
 }
 
+/// Encodes header pairs as the protocol's `HTTPHeader` list
+/// (`[{name, value}, …]`), used by `setExtraHTTPHeaders`.
+pub fn http_headers(headers: &[(String, String)]) -> Value {
+    Value::Array(
+        headers
+            .iter()
+            .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
+            .collect(),
+    )
+}
+
 /// `Page.navigate` params.
 pub fn navigate(frame_id: &str, url: &str, referer: Option<&str>) -> Value {
     let mut params = serde_json::json!({"frameId": frame_id, "url": url});
@@ -142,6 +153,16 @@ mod tests {
 
         let frame = request_frame(8, Some("sess-1"), "Page.reload", serde_json::json!({}));
         assert_eq!(frame["sessionId"], "sess-1");
+    }
+
+    #[test]
+    fn http_headers_are_name_value_objects() {
+        let headers = http_headers(&[("X-Test".into(), "1".into())]);
+        assert_eq!(
+            headers,
+            serde_json::json!([{"name": "X-Test", "value": "1"}])
+        );
+        assert_eq!(http_headers(&[]), serde_json::json!([]));
     }
 
     #[test]

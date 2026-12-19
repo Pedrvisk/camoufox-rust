@@ -105,7 +105,10 @@ async fn spawn_unix(
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        // Dropping the handle (failed launch, forgotten close) kills the
+        // browser instead of orphaning it.
+        .kill_on_drop(true);
     apply_common_env(&mut command, prepared);
 
     // In the forked child: move the pipe ends onto FDs 3 and 4. dup2 clears
@@ -505,5 +508,38 @@ async fn drain_stderr<R: tokio::io::AsyncRead + Unpin>(stderr: R) {
         if !line.trim().is_empty() {
             log::debug!("[camoufox:err] {line}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn prepared_with_args(args: &[&str]) -> PreparedLaunch {
+        PreparedLaunch {
+            executable_path: "camoufox".into(),
+            env: Default::default(),
+            firefox_user_prefs: Default::default(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            proxy: None,
+            proxy_bypass: None,
+            spoofs_window_dimensions: false,
+            config: Default::default(),
+        }
+    }
+
+    #[test]
+    fn common_args_pass_each_launch_arg_once() {
+        let prepared = prepared_with_args(&["-url", "https://example.com"]);
+        let args = common_args(&prepared, std::path::Path::new("/tmp/p"), true, &[]);
+        assert_eq!(
+            args.iter()
+                .filter(|arg| *arg == "https://example.com")
+                .count(),
+            1
+        );
+        assert_eq!(args.first().map(String::as_str), Some("-no-remote"));
+        assert!(args.contains(&"--headless".to_string()));
+        assert_eq!(args.last().map(String::as_str), Some("-silent"));
     }
 }

@@ -193,3 +193,22 @@ impl BrowserProcess {
         code
     }
 }
+
+/// Kills a still-running browser and releases the process handle, so a
+/// dropped handle never orphans the browser (parity with the Unix
+/// `kill_on_drop`).
+#[cfg(windows)]
+impl Drop for BrowserProcess {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
+
+        let handle = self.inner.process.0;
+        unsafe {
+            if WaitForSingleObject(handle, 0) == WAIT_TIMEOUT {
+                TerminateProcess(handle, 1);
+            }
+            CloseHandle(handle);
+        }
+    }
+}

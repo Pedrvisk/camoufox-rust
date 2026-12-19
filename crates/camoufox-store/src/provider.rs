@@ -979,7 +979,7 @@ mod s3_impl {
                 self.access_key, scope, signed_headers, signature
             );
 
-            let url = format!("{}://{}/{}{}", self.scheme(), host, canonical_uri, query);
+            let url = request_url(self.scheme(), &host, &canonical_uri, query);
             let method_name = method.to_string();
             let reqwest_method = reqwest::Method::from_bytes(method.as_bytes())
                 .map_err(|e| storage_io("method", e))?;
@@ -1039,6 +1039,37 @@ mod s3_impl {
                 ))),
             }
         }
+    }
+
+    /// Builds the request URL from the signed canonical URI (which already
+    /// starts with `/`) and the canonical query string.
+    fn request_url(scheme: &str, host: &str, canonical_uri: &str, query: &str) -> String {
+        if query.is_empty() {
+            format!("{scheme}://{host}{canonical_uri}")
+        } else {
+            format!("{scheme}://{host}{canonical_uri}?{query}")
+        }
+    }
+
+    /// Text values of every `<tag>…</tag>` element in an S3 XML body,
+    /// with the predefined XML entities decoded.
+    fn xml_values(body: &str, tag: &str) -> Vec<String> {
+        let open = format!("<{tag}>");
+        let close = format!("</{tag}>");
+        body.split(open.as_str())
+            .skip(1)
+            .filter_map(|segment| segment.split(close.as_str()).next())
+            .map(xml_unescape)
+            .collect()
+    }
+
+    fn xml_unescape(value: &str) -> String {
+        value
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&")
     }
 
     /// AWS URI encoding. `encode_slash = false` for canonical paths.
@@ -1145,28 +1176,48 @@ mod s3_impl {
             } else {
                 format!("{}/personas/", self.prefix)
             };
-            let query = format!("list-type=2&prefix={}", uri_encode(&prefix, true));
-            let response = self.request("GET", "", &query, None).await?;
-            let status = response.status();
-            let body = response
-                .text()
-                .await
-                .map_err(|e| storage_io("s3 list body", e))?;
-            if !status.is_success() {
-                return Err(CamoufoxError::Storage(format!("s3 LIST failed: {status}")));
+            let mut ids: Vec<String> = Vec::new();
+            let mut continuation: Option<String> = None;
+            loop {
+                // SigV4 canonical query: parameters sorted by name, values
+                // URI-encoded (slashes included).
+                let mut query = String::new();
+                if let Some(token) = &continuation {
+                    query.push_str(&format!("continuation-token={}&", uri_encode(token, true)));
+                }
+                query.push_str(&format!("list-type=2&prefix={}", uri_encode(&prefix, true)));
+                let response = self.request("GET", "", &query, None).await?;
+                let status = response.status();
+                let body = response
+                    .text()
+                    .await
+                    .map_err(|e| storage_io("s3 list body", e))?;
+                if !status.is_success() {
+                    return Err(CamoufoxError::Storage(format!("s3 LIST failed: {status}")));
+                }
+                for key in xml_values(&body, "Key") {
+                    let id = key
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("")
+                        .trim_end_matches(".json");
+                    if !id.is_empty() {
+                        ids.push(id.to_string());
+                    }
+                }
+                let truncated = xml_values(&body, "IsTruncated")
+                    .first()
+                    .is_some_and(|value| value == "true");
+                continuation = xml_values(&body, "NextContinuationToken")
+                    .into_iter()
+                    .next();
+                if !truncated || continuation.is_none() {
+                    break;
+                }
             }
             let mut summaries = Vec::new();
-            for segment in body.split("<Key>").skip(1) {
-                let key = segment.split("</Key>").next().unwrap_or("");
-                let id = key
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or("")
-                    .trim_end_matches(".json");
-                if id.is_empty() {
-                    continue;
-                }
-                if let Ok(Some(record)) = self.load_persona(id).await {
+            for id in ids {
+                if let Ok(Some(record)) = self.load_persona(&id).await {
                     summaries.push(PersonaSummary::from(&record));
                 }
             }
@@ -1212,6 +1263,48 @@ mod s3_impl {
             assert_eq!(uri_encode("a b/c", false), "a%20b/c");
             assert_eq!(uri_encode("a b/c", true), "a%20b%2Fc");
             assert_eq!(uri_encode("safe-AZ_09.~-", true), "safe-AZ_09.~-");
+        }
+
+        #[test]
+        fn request_urls_have_single_slash_and_query_marker() {
+            assert_eq!(
+                request_url(
+                    "https",
+                    "s3.us-east-1.amazonaws.com",
+                    "/bucket/personas/a.json",
+                    ""
+                ),
+                "https://s3.us-east-1.amazonaws.com/bucket/personas/a.json"
+            );
+            assert_eq!(
+                request_url(
+                    "http",
+                    "localhost:9000",
+                    "/bucket/",
+                    "list-type=2&prefix=p%2F"
+                ),
+                "http://localhost:9000/bucket/?list-type=2&prefix=p%2F"
+            );
+        }
+
+        #[test]
+        fn xml_values_decode_entities() {
+            let body = "<ListBucketResult><IsTruncated>true</IsTruncated>\
+                <Contents><Key>p/personas/a&amp;b.json</Key></Contents>\
+                <Contents><Key>p/personas/c.json</Key></Contents>\
+                <NextContinuationToken>tok+1</NextContinuationToken></ListBucketResult>";
+            assert_eq!(
+                xml_values(body, "Key"),
+                vec![
+                    "p/personas/a&b.json".to_string(),
+                    "p/personas/c.json".to_string()
+                ]
+            );
+            assert_eq!(xml_values(body, "IsTruncated"), vec!["true".to_string()]);
+            assert_eq!(
+                xml_values(body, "NextContinuationToken"),
+                vec!["tok+1".to_string()]
+            );
         }
 
         #[test]

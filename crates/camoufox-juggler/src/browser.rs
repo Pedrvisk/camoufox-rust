@@ -36,6 +36,8 @@ pub struct JugglerBrowser {
     persistent: bool,
     /// Broadcast senders for `download_events()` subscribers.
     download_broadcast: DownloadSubscribers,
+    /// The profile directory; a temporary one is removed after shutdown.
+    profile: camoufox::launch::ProfileDir,
 }
 
 impl JugglerBrowser {
@@ -46,6 +48,7 @@ impl JugglerBrowser {
         virtual_display: Option<camoufox_virtdisplay::VirtualDisplay>,
         connection: Arc<Connection>,
         persistent: bool,
+        profile: camoufox::launch::ProfileDir,
     ) -> Self {
         let mut root_events = connection.subscribe(protocol::ROOT_SESSION);
         let (attached_tx, attached_rx) = mpsc::unbounded_channel();
@@ -82,7 +85,13 @@ impl JugglerBrowser {
             closing: std::sync::atomic::AtomicBool::new(false),
             persistent,
             download_broadcast,
+            profile,
         }
+    }
+
+    /// The browser's profile directory.
+    pub fn profile_dir(&self) -> &std::path::Path {
+        self.profile.path()
     }
 
     /// Subscribes to download events (created/finished) browser-wide.
@@ -194,7 +203,7 @@ impl JugglerBrowser {
         browser_context_id: Option<&str>,
         headers: &[(String, String)],
     ) -> Result<()> {
-        let mut params = serde_json::json!({"headers": headers});
+        let mut params = serde_json::json!({"headers": protocol::http_headers(headers)});
         if let Some(id) = browser_context_id {
             params["browserContextId"] = Value::String(id.to_string());
         }
@@ -405,6 +414,7 @@ impl JugglerBrowser {
             let _ = display.wait().await;
         }
         self.connection.mark_closed();
+        self.profile.cleanup();
         Ok(())
     }
 
@@ -419,6 +429,7 @@ impl JugglerBrowser {
             let _ = display.wait().await;
         }
         self.connection.mark_closed();
+        self.profile.cleanup();
         Ok(())
     }
 

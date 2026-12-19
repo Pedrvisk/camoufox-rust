@@ -12,7 +12,10 @@ use crate::connection::{Connection, DEFAULT_COMMAND_TIMEOUT};
 use crate::error::{JugglerError, Result};
 use crate::protocol;
 
-/// Shared page state, updated by the event pump.
+/// Maximum lifecycle/commit records kept per page (oldest are dropped).
+const HISTORY_CAP: usize = 512;
+
+/// Shared page state, updated by the page's background event task.
 #[derive(Default)]
 struct PageState {
     /// frameId → parent frameId (None for the main frame).
@@ -51,6 +54,38 @@ struct PageState {
     binding_broadcast: Mutex<Vec<tokio::sync::mpsc::UnboundedSender<crate::binding::BindingCall>>>,
     /// Whether the page crashed (`Page.crashed`).
     crashed: AtomicBool,
+    /// Signalled after every handled event (wakes `wait_until`).
+    changed: tokio::sync::Notify,
+    /// Set once the page's event stream ended (connection closed).
+    stream_ended: AtomicBool,
+}
+
+/// Appends a record, keeping at most [`HISTORY_CAP`] of the newest.
+fn push_capped(records: &mut Vec<(u64, String, String)>, record: (u64, String, String)) {
+    if records.len() >= HISTORY_CAP {
+        let excess = records.len() + 1 - HISTORY_CAP;
+        records.drain(..excess);
+    }
+    records.push(record);
+}
+
+/// Applies a page session's events to its state until the stream ends or
+/// the page handle is dropped.
+async fn run_event_loop(
+    page: std::sync::Weak<JugglerPage>,
+    state: Arc<PageState>,
+    mut events: UnboundedReceiver<crate::protocol::Event>,
+) {
+    while let Some(event) = events.recv().await {
+        let Some(page) = page.upgrade() else {
+            break;
+        };
+        page.handle_event(event);
+        drop(page);
+        state.changed.notify_waiters();
+    }
+    state.stream_ended.store(true, Ordering::Release);
+    state.changed.notify_waiters();
 }
 
 /// Data captured from a `Page.fileChooserOpened` event.
@@ -135,7 +170,6 @@ pub struct JugglerPage {
     /// Owning browser context id.
     pub browser_context_id: Option<String>,
     state: Arc<PageState>,
-    events: tokio::sync::Mutex<UnboundedReceiver<crate::protocol::Event>>,
 }
 
 impl JugglerPage {
@@ -154,14 +188,13 @@ impl JugglerPage {
             target_id,
             browser_context_id,
             state: state.clone(),
-            events: tokio::sync::Mutex::new(events),
         });
-        // Pump buffered events so early navigation/context events are
-        // reflected in the state before the first command.
-        let page2 = page.clone();
-        tokio::spawn(async move {
-            page2.pump(Duration::from_millis(200)).await;
-        });
+        // Background event task: applies every event to the page state as
+        // it arrives (so network/console/screencast/dialog subscribers get
+        // events even when no page method is running) and wakes waiters.
+        // It holds the page weakly, so dropping the last handle ends it.
+        let weak = Arc::downgrade(&page);
+        tokio::spawn(run_event_loop(weak, state, events));
         page
     }
 
@@ -246,11 +279,10 @@ impl JugglerPage {
                         worker_id,
                     });
                 }
-                self.state
-                    .commits
-                    .lock()
-                    .unwrap()
-                    .push((seq, frame_id, navigation_id));
+                push_capped(
+                    &mut self.state.commits.lock().unwrap(),
+                    (seq, frame_id, navigation_id),
+                );
             }
             "Page.sameDocumentNavigation" => {
                 let frame_id = str_field(params, "frameId").unwrap_or_default();
@@ -260,11 +292,10 @@ impl JugglerPage {
             "Page.eventFired" => {
                 let frame_id = str_field(params, "frameId").unwrap_or_default();
                 let name = str_field(params, "name").unwrap_or_default();
-                self.state
-                    .lifecycle
-                    .lock()
-                    .unwrap()
-                    .push((seq, frame_id, name));
+                push_capped(
+                    &mut self.state.lifecycle.lock().unwrap(),
+                    (seq, frame_id, name),
+                );
             }
             "Runtime.executionContextCreated" => {
                 let context_id = str_field(params, "executionContextId");
@@ -420,7 +451,8 @@ impl JugglerPage {
         });
     }
 
-    /// Waits until the predicate holds, processing events meanwhile.
+    /// Waits until the predicate holds, re-checking it after every event
+    /// the background task applies to the page state.
     async fn wait_until(
         &self,
         mut predicate: impl FnMut() -> bool,
@@ -429,52 +461,37 @@ impl JugglerPage {
     ) -> Result<()> {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
+            // Register for the next change *before* checking, so an event
+            // handled between the check and the await is not missed.
+            let notified = self.state.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
             if predicate() {
                 return Ok(());
+            }
+            if self.state.stream_ended.load(Ordering::Acquire) {
+                return Err(JugglerError::Disconnected);
             }
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
                 return Err(JugglerError::Timeout(what.to_string()));
             }
-            let event = {
-                let mut events = self.events.lock().await;
-                match tokio::time::timeout(remaining, events.recv()).await {
-                    Ok(Some(event)) => event,
-                    Ok(None) => {
-                        if predicate() {
-                            return Ok(());
-                        }
-                        return Err(JugglerError::Disconnected);
-                    }
-                    Err(_) => {
-                        if predicate() {
-                            return Ok(());
-                        }
-                        return Err(JugglerError::Timeout(what.to_string()));
-                    }
+            if tokio::time::timeout(remaining, notified).await.is_err() {
+                if predicate() {
+                    return Ok(());
                 }
-            };
-            self.handle_event(event);
+                return Err(JugglerError::Timeout(what.to_string()));
+            }
         }
     }
 
-    /// Drains pending events for a short while (state refresh).
+    /// Waits for `budget`, giving the browser time to deliver events.
+    ///
+    /// Events are applied continuously by a background task, so this is
+    /// only a settle delay (kept for API compatibility).
     pub async fn pump(&self, budget: Duration) {
-        let deadline = tokio::time::Instant::now() + budget;
-        loop {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                return;
-            }
-            let event = {
-                let mut events = self.events.lock().await;
-                match tokio::time::timeout(remaining, events.recv()).await {
-                    Ok(Some(event)) => event,
-                    _ => return,
-                }
-            };
-            self.handle_event(event);
-        }
+        tokio::time::sleep(budget).await;
     }
 
     /// Navigates the main frame to `url` and waits for the load event.
@@ -889,8 +906,8 @@ impl JugglerPage {
     /// [`JugglerPage::take_intercepted_request`].
     pub fn network_events(&self) -> crate::network::NetworkEvents {
         // A second subscriber would steal the page session's event stream,
-        // so events are re-broadcast by the existing pump instead: we
-        // subscribe through a dedicated channel fed from the pump loop.
+        // so the page's background event task re-broadcasts network events
+        // through a dedicated channel per subscriber.
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         self.state.network_broadcast.lock().unwrap().push(tx);
         crate::network::NetworkEvents::new(rx)
@@ -1326,8 +1343,8 @@ impl JugglerPage {
 
     /// Subscribes to console messages (`Runtime.console`).
     ///
-    /// Messages flow while page commands run (the same pump model as
-    /// [`JugglerPage::network_events`]).
+    /// Messages are delivered as they arrive, whether or not a page
+    /// command is running.
     pub fn console_messages(&self) -> crate::console::ConsoleEvents {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         self.state.console_broadcast.lock().unwrap().push(tx);
@@ -1468,7 +1485,7 @@ impl JugglerPage {
             .send_command(
                 Some(&self.session_id),
                 "Network.setExtraHTTPHeaders",
-                serde_json::json!({"headers": headers}),
+                serde_json::json!({"headers": protocol::http_headers(headers)}),
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -1555,5 +1572,88 @@ mod tests {
             "element": { "objectId": "obj-9" },
         }))
         .is_none());
+    }
+    #[cfg(unix)]
+    fn test_page() -> (
+        Arc<JugglerPage>,
+        tokio::sync::mpsc::UnboundedSender<crate::protocol::Event>,
+        tokio::fs::File,
+    ) {
+        let (connection, feeder) = crate::connection::tests::test_connection();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let page = JugglerPage::new(
+            Arc::new(connection),
+            "session-1".into(),
+            "target-1".into(),
+            None,
+            rx,
+        );
+        (page, tx, feeder)
+    }
+
+    #[cfg(unix)]
+    fn event(method: &str, params: Value) -> crate::protocol::Event {
+        crate::protocol::Event {
+            method: method.into(),
+            params,
+            session_id: "session-1".into(),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn events_apply_without_a_running_page_command() {
+        let (page, tx, _feeder) = test_page();
+        let mut network = page.network_events();
+        tx.send(event("Page.crashed", json!({}))).unwrap();
+        tx.send(event("Network.requestFailed", json!({"requestId": "r1"})))
+            .unwrap();
+
+        // Nobody calls a page method: the background task still applies
+        // the crash and forwards the network event.
+        let forwarded = tokio::time::timeout(Duration::from_secs(2), network.events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(forwarded.method, "Network.requestFailed");
+        page.wait_for_crash(Duration::from_secs(2)).await.unwrap();
+        assert!(page.is_crashed());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn waiters_wake_on_events_and_on_stream_end() {
+        let (page, tx, _feeder) = test_page();
+        let waiter = {
+            let page = page.clone();
+            tokio::spawn(async move { page.wait_for_crash(Duration::from_secs(5)).await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        tx.send(event("Page.crashed", json!({}))).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+
+        // The stream ending turns a pending wait into Disconnected instead
+        // of a timeout.
+        drop(tx);
+        let err = page
+            .wait_for_close(Duration::from_secs(5))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, JugglerError::Disconnected));
+    }
+
+    #[test]
+    fn history_is_capped() {
+        let mut records = Vec::new();
+        for seq in 0..(HISTORY_CAP as u64 + 10) {
+            push_capped(&mut records, (seq, "f".into(), "load".into()));
+        }
+        assert_eq!(records.len(), HISTORY_CAP);
+        assert_eq!(records.first().unwrap().0, 10);
+        assert_eq!(records.last().unwrap().0, HISTORY_CAP as u64 + 9);
     }
 }

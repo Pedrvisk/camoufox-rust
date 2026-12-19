@@ -427,7 +427,7 @@ async fn launch_command(args: LaunchArgs<'_>) -> Result<()> {
         .map_err(camoufox_juggler::core_error)?;
 
     // HAR recording: a background task records network events while the
-    // session runs (page commands pump the events into the stream).
+    // session runs (the page delivers events in the background).
     let har_recorder = har.map(|path| {
         let mut har = camoufox_juggler::har::HarLog::new();
         har.set_title(url.unwrap_or("camoufox session"));
