@@ -41,10 +41,12 @@ chacha20poly1305 = "0.10"
 base64 = "0.22"
 hmac = "0.12"
 sqlx = { version = "0.8", optional = true, default-features = false, features = ["runtime-tokio", "tls-rustls", "mysql"] }
+sha1 = "0.10"
 sha2 = "0.10"
 
 [dev-dependencies]
 tempfile.workspace = true
+png = "0.17"
 tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(unix)'.dependencies]

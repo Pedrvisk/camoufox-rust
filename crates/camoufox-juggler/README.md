@@ -88,6 +88,13 @@ page.locator(".spinner")
 
 Also available: `dblclick`, `hover`, `focus`, `type_text`, `press`,
 `text_content`, `input_value`, `is_visible`, `is_enabled` and `last()`.
+`set_input_files(&[path])` fills an `<input type=file>` without a file
+chooser, and `screenshot(path)` saves a PNG of just that element.
+
+To wait until a page's late XHR/fetch calls are done, call
+`page.wait_for_network_idle(Duration::from_millis(500), timeout)` right
+after the action that starts them: it returns once no request was in flight
+or started for the quiet window (WebSockets don't count).
 Selectors are CSS (`document.querySelectorAll`) and resolve in the main
 frame; use `frame.locator(css)` for iframes.
 

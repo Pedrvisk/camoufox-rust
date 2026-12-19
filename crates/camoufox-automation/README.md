@@ -167,6 +167,9 @@ maps (`#{}`). On top of that, a script has the following.
 | Function | What it does |
 |---|---|
 | `browser.new_page()` | Opens a tab (launches Camoufox on first use) and returns a page |
+| `browser.pages()` | The open tabs, popups included, as an array of pages |
+| `browser.wait_for_popup()`, `browser.wait_for_popup(ms)` | Waits for the next tab the site opens itself (`target=_blank`, `window.open`) and returns it (default 30 s) |
+| `browser.wait_for_download()`, `browser.wait_for_download(ms)` | Waits for the next finished download and saves it in the run's files, see [Uploads and downloads](#uploads-and-downloads) (default 60 s) |
 | `vars` | The `vars` map from `config()` (with `--var` overrides) |
 | `log(text)`, `warn(text)` | Adds a line to the run's timeline (`print` works too) |
 | `emit(key, value)` | Saves a value in the run's outputs (`auto show-run`) |
@@ -179,6 +182,7 @@ maps (`#{}`). On top of that, a script has the following.
 | `now()`, `now_ms()` | Current time as RFC 3339 text, or as Unix milliseconds |
 | `run_id()` | This run's id |
 | `dry_run()` | `true` in a [dry run](#dry-runs) |
+| `totp(key)`, `totp(key, digits, period_secs)` | The current 2FA code for a base32 key, see [Two-factor codes](#two-factor-codes) |
 
 The value of the script's last expression is saved as the run's result.
 
@@ -191,7 +195,13 @@ The value of the script's last expression is saved as the run's result.
 | `page.url()`, `page.content()` | Current URL and HTML |
 | `page.evaluate(js)` | Runs JavaScript and returns its value (numbers, text, arrays, maps) |
 | `page.wait_for_selector(css)`, `page.wait_for_selector(css, ms)` | Waits until an element appears |
+| `page.wait_for_network_idle()`, `page.wait_for_network_idle(ms)` | Waits until no request is in flight or started for 500 ms (default limit 30 s). Call it right after the action that starts the traffic; WebSockets don't count |
 | `page.locator(css)` | An element handle, see below |
+| `page.frame(css)` | The iframe matching `css`, see [Frame](#frames-iframes) |
+| `page.frames()` | Every iframe of the page, as frames |
+| `page.wait_for_frame(url_part)`, `page.wait_for_frame(url_part, ms)` | Waits for an iframe whose URL contains `url_part` |
+| `page.bring_to_front()` | Makes this tab the active one |
+| `page.is_closed()` | Whether the tab was closed |
 | `page.press(key)`, `page.type_text(text)` | Keyboard input on the focused element |
 | `page.set_viewport_size(w, h)` | Window size |
 | `page.cookies()` | The page's cookies |
@@ -211,7 +221,83 @@ The value of the script's last expression is saved as the run's result.
 | `.inner_text()`, `.text_content()`, `.input_value()`, `.get_attribute(name)` | Reading |
 | `.count()`, `.is_visible()` | Checks |
 | `.wait_for()`, `.wait_for(state)` | Waits for `"visible"`, `"hidden"`, `"attached"` or `"detached"` |
+| `.screenshot(name)` | Saves a PNG of just this element in the run's files, scrolling it into view |
+| `.set_input_files(path)`, `.set_input_files([paths])` | Puts files in an `<input type=file>`, see [Uploads and downloads](#uploads-and-downloads) |
 | `.selector()` | The CSS selector |
+
+### Frames (iframes)
+
+Page methods look in the page itself. To work inside an iframe, get it with
+`page.frame(css)` (by the `<iframe>` element) or `page.wait_for_frame(url_part)`
+(by its URL). A frame has the same lookups as a page, and its locators work like
+any other:
+
+| Method | What it does |
+|---|---|
+| `frame.locator(css)`, `frame.wait_for_selector(css[, ms])` | Elements inside the iframe |
+| `frame.frame(css)` | An iframe inside this iframe |
+| `frame.evaluate(js)`, `frame.content()`, `frame.url()` | JavaScript, HTML and URL of the iframe |
+
+```rhai
+let checkout = page.frame("iframe#payment");
+checkout.locator("input[name=card]").fill(secret("card_number"));
+checkout.locator("button[type=submit]").click();
+```
+
+### Tabs and popups
+
+Every `browser.new_page()` is a separate tab, so a script can open several
+pages and read them one after the other (see
+[`multi_page_monitor.rhai`](../../examples/automation/multi_page_monitor.rhai)).
+Tabs the site opens itself are caught too:
+
+```rhai
+page.locator("a[target=_blank]").click();
+let popup = browser.wait_for_popup();
+popup.wait_for_selector("h1");
+log(popup.url());
+popup.close();
+page.bring_to_front();
+```
+
+### Uploads and downloads
+
+`locator.set_input_files(...)` fills an `<input type=file>` directly, with no
+file picker. Give a path, an array of paths, or `"@name"` for a file this run
+already saved (a screenshot or a download). Relative paths are read from the
+folder `camoufox auto` runs in, so absolute paths in `vars` are safer.
+
+Downloads are always on. `browser.wait_for_download()` waits for the next
+download to finish (start it first, for example by clicking the link), moves it
+into the run's files and returns
+`#{ name, artifact, path, url, bytes }`. `name` is the server's file name;
+`artifact` is the name to use with `"@..."` in `set_input_files` or in an
+`http_request` multipart upload:
+
+```rhai
+page.locator("button.export").click();
+let csv = browser.wait_for_download();
+http_request(#{ method: "POST", url: vars.hook, multipart: #{ file: `@${csv.artifact}` } });
+```
+
+Downloads that finish while nobody waits are kept in order, so a script can
+click first and wait later.
+
+### Two-factor codes
+
+`totp(key)` returns the current 6-digit code (30 s step) for the base32 key the
+site shows when you turn on two-factor authentication, usually as the text
+under the QR code. Store the key as a secret and the code is computed at login
+time, the same as an authenticator app would show:
+
+```rhai
+page.locator("input[name=otp]").fill(totp(secret("portal_totp_key")));
+```
+
+`totp(key, 8, 60)` gives 8 digits on a 60 s step for sites that use other
+settings. For one-use backup codes instead, keep them in a secret and remember
+how many were used with `state_set`; see
+[`login_2fa.rhai`](../../examples/automation/login_2fa.rhai).
 
 ## HTTP calls
 
@@ -533,6 +619,9 @@ Ready-to-edit scripts are in [`examples/automation/`](../../examples/automation/
 | [`login_with_secret.rhai`](../../examples/automation/login_with_secret.rhai) | Logging in with `secret()`, a persona and human-like pauses |
 | [`scrape_to_api.rhai`](../../examples/automation/scrape_to_api.rhai) | Scraping a table, sending JSON to an API, uploading a screenshot with multipart |
 | [`cloudflare_check.rhai`](../../examples/automation/cloudflare_check.rhai) | A proxy, a fingerprint OS and `solve_cloudflare` |
+| [`multi_page_monitor.rhai`](../../examples/automation/multi_page_monitor.rhai) | Several pages in their own tabs, an iframe, `wait_for_network_idle`, element screenshots of what changed, a webhook with the list |
+| [`login_2fa.rhai`](../../examples/automation/login_2fa.rhai) | Login with two-factor authentication: a `totp()` code from a secret, or one-use backup codes tracked in state |
+| [`weekly_report.rhai`](../../examples/automation/weekly_report.rhai) | A weekly cron report: dashboard numbers compared with last week, the chart's picture and the CSV export sent to a webhook |
 
 Try one with `camoufox auto run examples/automation/hello_http.rhai`.
 

@@ -79,6 +79,61 @@ impl JugglerPage {
         crate::network::NetworkEvents::new(rx)
     }
 
+    /// Waits until the page has had no network activity for `idle`
+    /// (Playwright's `networkidle`): no request in flight and no request
+    /// started or finished during that window.
+    ///
+    /// Only requests seen after the call are tracked, so call it right
+    /// after the action that triggers the traffic. Pages that keep a
+    /// connection busy (long polling, streaming) never go idle and fail
+    /// with a timeout after `timeout`.
+    pub async fn wait_for_network_idle(&self, idle: Duration, timeout: Duration) -> Result<()> {
+        use crate::network::NetworkEvent;
+        let mut events = self.network_events();
+        let mut in_flight = std::collections::HashSet::new();
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut quiet_since = tokio::time::Instant::now();
+        loop {
+            let until = if in_flight.is_empty() {
+                (quiet_since + idle).min(deadline)
+            } else {
+                deadline
+            };
+            match tokio::time::timeout_at(until, events.next()).await {
+                Err(_) => {
+                    if in_flight.is_empty() && tokio::time::Instant::now() >= quiet_since + idle {
+                        return Ok(());
+                    }
+                    return Err(JugglerError::timeout(
+                        format!("network idle ({} request(s) in flight)", in_flight.len()),
+                        timeout,
+                    ));
+                }
+                Ok(Ok(Some(event))) => {
+                    match event {
+                        NetworkEvent::RequestWillBeSent(request) => {
+                            in_flight.insert(request.request_id);
+                        }
+                        NetworkEvent::RequestFinished(done) => {
+                            in_flight.remove(&done.request_id);
+                        }
+                        NetworkEvent::RequestFailed(failed) => {
+                            in_flight.remove(&failed.request_id);
+                        }
+                        // WebSocket traffic doesn't count (as in Playwright).
+                        _ => continue,
+                    }
+                    quiet_since = tokio::time::Instant::now();
+                }
+                Ok(Ok(None)) | Ok(Err(_)) => {
+                    return Err(JugglerError::Protocol(
+                        "page closed while waiting for network idle".into(),
+                    ))
+                }
+            }
+        }
+    }
+
     /// Enables or disables request interception on this page.
     ///
     /// While enabled, requests surface as `Network.requestWillBeSent` with

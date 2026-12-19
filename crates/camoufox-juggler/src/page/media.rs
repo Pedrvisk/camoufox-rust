@@ -33,19 +33,44 @@ impl JugglerPage {
     }
 
     /// [`JugglerPage::screenshot`] with a MIME type (`image/png`/`image/jpeg`).
+    ///
+    /// Captures what is currently in the viewport, scroll position included.
     pub async fn screenshot_with_mime(&self, path: &std::path::Path, mime: &str) -> Result<()> {
         let dims = self
             .evaluate("({w: window.innerWidth, h: window.innerHeight})")
             .await?;
         let width = dims.get("w").and_then(Value::as_f64).unwrap_or(1280.0);
         let height = dims.get("h").and_then(Value::as_f64).unwrap_or(720.0);
+        self.screenshot_area(path, mime, 0.0, 0.0, width, height)
+            .await
+    }
+
+    /// Captures a rectangle given in viewport coordinates (CSS pixels, as
+    /// reported by content quads) and writes it to `path`.
+    ///
+    /// `Page.screenshot` clips in document coordinates, so the current
+    /// scroll offset is added first.
+    pub async fn screenshot_area(
+        &self,
+        path: &std::path::Path,
+        mime: &str,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    ) -> Result<()> {
+        let scroll = self
+            .evaluate("({x: window.scrollX, y: window.scrollY})")
+            .await?;
+        let scroll_x = scroll.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+        let scroll_y = scroll.get("y").and_then(Value::as_f64).unwrap_or(0.0);
         let command = Screenshot {
             mime_type: mime.to_string(),
             clip: Rect {
-                x: 0.0,
-                y: 0.0,
-                width,
-                height,
+                x: x + scroll_x,
+                y: y + scroll_y,
+                width: width.max(1.0),
+                height: height.max(1.0),
             },
         };
         let data = self

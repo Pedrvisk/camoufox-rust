@@ -3,7 +3,7 @@
 //! In scope: `browser` (opens pages, launching Camoufox on first use) and
 //! `vars` (the `config()` vars). Functions: `config`, `log`, `warn`,
 //! `emit`, `fail`, `sleep`, `human_sleep`, `secret`, `state_get`,
-//! `state_set`, `now`, `now_ms`, `run_id`, `dry_run`, `http_request`. Pages and
+//! `state_set`, `now`, `now_ms`, `run_id`, `dry_run`, `totp`, `http_request`. Pages and
 //! locators expose the browser actions (`page.navigate(url)`,
 //! `page.locator(sel).click()`, …). See the crate README for the list.
 //!
@@ -237,6 +237,21 @@ impl ScriptContext {
         path
     }
 
+    /// A file for upload: `"@name"` is a file this run saved under that
+    /// name (screenshot, download…), anything else is a path.
+    pub fn resolve_file(&self, name: &str) -> PathBuf {
+        match name.strip_prefix('@') {
+            Some(reference) => self
+                .artifacts()
+                .into_iter()
+                .rev()
+                .find(|a| a.name == reference)
+                .map(|a| PathBuf::from(a.path))
+                .unwrap_or_else(|| PathBuf::from(reference)),
+            None => PathBuf::from(name),
+        }
+    }
+
     /// Takes an error screenshot of `page` (from async code).
     pub fn screenshot_blocking(&self, page: &Arc<dyn PageDriver>, name: &str) -> Option<String> {
         let path = self.artifact_path(name, "png");
@@ -274,6 +289,13 @@ pub struct Browser {
 #[derive(Clone)]
 pub struct Page {
     inner: Arc<dyn PageDriver>,
+}
+
+/// An iframe of a page.
+#[derive(Clone)]
+pub struct Frame {
+    inner: Arc<dyn PageDriver>,
+    id: String,
 }
 
 /// An element query on a page.
@@ -471,12 +493,23 @@ fn register_globals(engine: &mut Engine, ctx: &Arc<ScriptContext>) {
     engine.register_fn("now_ms", || Timestamp::now().as_millisecond());
     let c = ctx.clone();
     engine.register_fn("run_id", move || c.run_id.clone());
+    engine.register_fn("totp", |seed: &str| -> RhaiResult<String> {
+        crate::totp::totp(seed, 6, 30).map_err(|e| format!("totp: {e}").into())
+    });
+    engine.register_fn(
+        "totp",
+        |seed: &str, digits: INT, period: INT| -> RhaiResult<String> {
+            crate::totp::totp(seed, digits.clamp(0, 99) as u32, period.max(0) as u64)
+                .map_err(|e| format!("totp: {e}").into())
+        },
+    );
 }
 
 fn register_browser(engine: &mut Engine, ctx: &Arc<ScriptContext>) {
     engine.register_type_with_name::<Browser>("Browser");
     engine.register_type_with_name::<Page>("Page");
     engine.register_type_with_name::<Locator>("Locator");
+    engine.register_type_with_name::<Frame>("Frame");
 
     let c = ctx.clone();
     engine.register_fn("new_page", move |b: &mut Browser| -> RhaiResult<Page> {
@@ -576,50 +609,183 @@ fn register_browser(engine: &mut Engine, ctx: &Arc<ScriptContext>) {
             Ok(path.display().to_string())
         },
     );
+    // Element lookup, on pages and on frames.
+    macro_rules! lookup {
+        ($ty:ty, $frame:expr) => {{
+            let c = ctx.clone();
+            engine.register_fn(
+                "wait_for_selector",
+                move |p: &mut $ty, sel: &str| -> RhaiResult<Locator> {
+                    let mut target = Target::new(sel);
+                    target.frame = $frame(&*p);
+                    wait_visible(&c, &p.inner, target)
+                },
+            );
+            let c = ctx.clone();
+            engine.register_fn(
+                "wait_for_selector",
+                move |p: &mut $ty, sel: &str, timeout_ms: INT| -> RhaiResult<Locator> {
+                    let mut target = Target::new(sel);
+                    target.frame = $frame(&*p);
+                    target.timeout = Some(ms(timeout_ms));
+                    wait_visible(&c, &p.inner, target)
+                },
+            );
+            engine.register_fn("locator", |p: &mut $ty, sel: &str| {
+                let mut target = Target::new(sel);
+                target.frame = $frame(&*p);
+                Locator {
+                    page: p.inner.clone(),
+                    target,
+                }
+            });
+            let c = ctx.clone();
+            engine.register_fn(
+                "frame",
+                move |p: &mut $ty, sel: &str| -> RhaiResult<Frame> {
+                    let parent: Option<String> = $frame(&*p);
+                    let id = step(&c, format!("frame {sel}"), || {
+                        p.inner
+                            .frame_for_element(parent.as_deref(), sel)?
+                            .ok_or_else(|| format!("no iframe with a document matches '{sel}'"))
+                    })?;
+                    Ok(Frame {
+                        inner: p.inner.clone(),
+                        id,
+                    })
+                },
+            );
+        }};
+    }
+    lookup!(Page, |_: &Page| None::<String>);
+    lookup!(Frame, |f: &Frame| Some(f.id.clone()));
+
+    // Network, tabs and frames.
     let c = ctx.clone();
-    engine.register_fn(
-        "wait_for_selector",
-        move |p: &mut Page, sel: &str| -> RhaiResult<Locator> {
-            let target = Target {
-                selector: sel.into(),
-                nth: None,
-                timeout: None,
-            };
-            step(&c, format!("wait for {sel}"), || {
-                p.inner.wait_for(&target, "visible")
-            })?;
-            Ok(Locator {
-                page: p.inner.clone(),
-                target,
-            })
-        },
-    );
-    let c = ctx.clone();
-    engine.register_fn(
-        "wait_for_selector",
-        move |p: &mut Page, sel: &str, timeout_ms: INT| -> RhaiResult<Locator> {
-            let target = Target {
-                selector: sel.into(),
-                nth: None,
-                timeout: Some(ms(timeout_ms)),
-            };
-            step(&c, format!("wait for {sel}"), || {
-                p.inner.wait_for(&target, "visible")
-            })?;
-            Ok(Locator {
-                page: p.inner.clone(),
-                target,
-            })
-        },
-    );
-    engine.register_fn("locator", |p: &mut Page, sel: &str| Locator {
-        page: p.inner.clone(),
-        target: Target {
-            selector: sel.into(),
-            nth: None,
-            timeout: None,
-        },
+    engine.register_fn("wait_for_network_idle", move |p: &mut Page| {
+        step(&c, "wait for network idle".into(), || {
+            p.inner
+                .wait_for_network_idle(NETWORK_IDLE, Duration::from_secs(30))
+        })
     });
+    let c = ctx.clone();
+    engine.register_fn(
+        "wait_for_network_idle",
+        move |p: &mut Page, timeout_ms: INT| {
+            step(&c, "wait for network idle".into(), || {
+                p.inner.wait_for_network_idle(NETWORK_IDLE, ms(timeout_ms))
+            })
+        },
+    );
+    let c = ctx.clone();
+    engine.register_fn("bring_to_front", move |p: &mut Page| {
+        step(&c, "bring to front".into(), || p.inner.bring_to_front())
+    });
+    engine.register_fn("is_closed", |p: &mut Page| p.inner.is_closed());
+    engine.register_fn("frames", |p: &mut Page| -> rhai::Array {
+        p.inner
+            .frames()
+            .into_iter()
+            .skip(1)
+            .map(|f| {
+                Dynamic::from(Frame {
+                    inner: p.inner.clone(),
+                    id: f.id,
+                })
+            })
+            .collect()
+    });
+    let c = ctx.clone();
+    engine.register_fn(
+        "wait_for_frame",
+        move |p: &mut Page, needle: &str| -> RhaiResult<Frame> {
+            let id = step(&c, format!("wait for frame {needle}"), || {
+                p.inner.wait_for_frame(needle, Duration::from_secs(30))
+            })?;
+            Ok(Frame {
+                inner: p.inner.clone(),
+                id,
+            })
+        },
+    );
+    let c = ctx.clone();
+    engine.register_fn(
+        "wait_for_frame",
+        move |p: &mut Page, needle: &str, timeout_ms: INT| -> RhaiResult<Frame> {
+            let id = step(&c, format!("wait for frame {needle}"), || {
+                p.inner.wait_for_frame(needle, ms(timeout_ms))
+            })?;
+            Ok(Frame {
+                inner: p.inner.clone(),
+                id,
+            })
+        },
+    );
+
+    // Frame actions.
+    engine.register_fn("url", |f: &mut Frame| -> Dynamic {
+        f.inner
+            .frames()
+            .into_iter()
+            .find(|x| x.id == f.id)
+            .and_then(|x| x.url)
+            .map(Dynamic::from)
+            .unwrap_or(Dynamic::UNIT)
+    });
+    let c = ctx.clone();
+    engine.register_fn(
+        "evaluate",
+        move |f: &mut Frame, js: &str| -> RhaiResult<Dynamic> {
+            step(&c, "evaluate in frame".into(), || {
+                f.inner.frame_evaluate(&f.id, js)
+            })
+            .map(|v| json_to_dynamic(&v))
+        },
+    );
+    let c = ctx.clone();
+    engine.register_fn("content", move |f: &mut Frame| {
+        step(&c, "frame content".into(), || f.inner.frame_content(&f.id))
+    });
+
+    // Browser: tabs and downloads.
+    engine.register_fn("pages", |b: &mut Browser| -> rhai::Array {
+        b.driver
+            .pages()
+            .into_iter()
+            .map(|inner| Dynamic::from(Page { inner }))
+            .collect()
+    });
+    let c = ctx.clone();
+    engine.register_fn(
+        "wait_for_popup",
+        move |b: &mut Browser| -> RhaiResult<Page> {
+            let driver = b.driver.clone();
+            step(&c, "wait for popup".into(), || {
+                driver.wait_for_popup(Duration::from_secs(30))
+            })
+            .map(|inner| Page { inner })
+        },
+    );
+    let c = ctx.clone();
+    engine.register_fn(
+        "wait_for_popup",
+        move |b: &mut Browser, timeout_ms: INT| -> RhaiResult<Page> {
+            let driver = b.driver.clone();
+            step(&c, "wait for popup".into(), || {
+                driver.wait_for_popup(ms(timeout_ms))
+            })
+            .map(|inner| Page { inner })
+        },
+    );
+    let c = ctx.clone();
+    engine.register_fn("wait_for_download", move |b: &mut Browser| {
+        wait_for_download(&c, b, Duration::from_secs(60))
+    });
+    let c = ctx.clone();
+    engine.register_fn(
+        "wait_for_download",
+        move |b: &mut Browser, timeout_ms: INT| wait_for_download(&c, b, ms(timeout_ms)),
+    );
 
     // Locator refinements.
     engine.register_fn("nth", |l: &mut Locator, n: INT| {
@@ -717,6 +883,107 @@ fn register_browser(engine: &mut Engine, ctx: &Arc<ScriptContext>) {
             l.page.wait_for(&l.target, state)
         })
     });
+    let c = ctx.clone();
+    engine.register_fn(
+        "set_input_files",
+        move |l: &mut Locator, files: Dynamic| -> RhaiResult<()> {
+            let names: Vec<String> = if files.is_array() {
+                files
+                    .into_array()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(text_of)
+                    .collect()
+            } else {
+                vec![text_of(&files)]
+            };
+            if names.is_empty() {
+                return Err("set_input_files: no file given".into());
+            }
+            let paths: Vec<PathBuf> = names.iter().map(|n| c.resolve_file(n)).collect();
+            step(
+                &c,
+                format!("upload {} to {}", names.join(", "), l.target),
+                || l.page.set_input_files(&l.target, &paths),
+            )
+        },
+    );
+    let c = ctx.clone();
+    engine.register_fn(
+        "screenshot",
+        move |l: &mut Locator, name: &str| -> RhaiResult<String> {
+            let path = c.artifact_path(name, "png");
+            step(&c, format!("screenshot {name} of {}", l.target), || {
+                l.page.screenshot_element(&l.target, &path)
+            })?;
+            c.save_artifact("screenshot", name, path.clone());
+            Ok(path.display().to_string())
+        },
+    );
+}
+
+/// How long the network must stay quiet for `wait_for_network_idle`.
+const NETWORK_IDLE: Duration = Duration::from_millis(500);
+
+fn wait_visible(
+    ctx: &ScriptContext,
+    page: &Arc<dyn PageDriver>,
+    target: Target,
+) -> RhaiResult<Locator> {
+    step(ctx, format!("wait for {target}"), || {
+        page.wait_for(&target, "visible")
+    })?;
+    Ok(Locator {
+        page: page.clone(),
+        target,
+    })
+}
+
+/// Waits for a download, moves it into the run's files and describes it.
+fn wait_for_download(ctx: &ScriptContext, b: &Browser, timeout: Duration) -> RhaiResult<Map> {
+    let driver = b.driver.clone();
+    let file = step(ctx, "wait for download".into(), || {
+        driver.wait_for_download(timeout)
+    })?;
+    let suggested = if file.suggested_name.is_empty() {
+        file.path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "download".into())
+    } else {
+        file.suggested_name.clone()
+    };
+    let as_path = std::path::Path::new(&suggested);
+    let stem = as_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "download".into());
+    let ext = as_path
+        .extension()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "bin".into());
+    let dest = ctx.artifact_path(&stem, &ext);
+    if std::fs::rename(&file.path, &dest).is_err() {
+        std::fs::copy(&file.path, &dest)
+            .map_err(|e| format!("could not save download '{suggested}': {e}"))?;
+        let _ = std::fs::remove_file(&file.path);
+    }
+    ctx.save_artifact("download", &stem, dest.clone());
+    let bytes = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+    ctx.record_blocking(
+        EventKind::Log,
+        Level::Info,
+        &format!("downloaded {suggested} ({bytes} bytes)"),
+        None,
+        None,
+    );
+    let mut map = Map::new();
+    map.insert("name".into(), Dynamic::from(suggested));
+    map.insert("artifact".into(), Dynamic::from(stem));
+    map.insert("path".into(), Dynamic::from(dest.display().to_string()));
+    map.insert("url".into(), Dynamic::from(file.url));
+    map.insert("bytes".into(), Dynamic::from(bytes as INT));
+    Ok(map)
 }
 
 /// Outcome of a script run.

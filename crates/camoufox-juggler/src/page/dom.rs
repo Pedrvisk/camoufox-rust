@@ -116,4 +116,22 @@ impl JugglerPage {
             .await?;
         Ok(result.remote_object.and_then(|object| object.object_id))
     }
+
+    /// Assigns files to a file input of `frame` (`Page.setFileInputFiles`).
+    pub(crate) async fn set_file_input_files_in(
+        &self,
+        frame: Option<&str>,
+        object_id: &str,
+        files: Vec<String>,
+    ) -> Result<()> {
+        let command = crate::protocol::commands::SetFileInputFiles {
+            frame_id: self.resolve_frame(frame)?,
+            object_id: object_id.to_string(),
+            files,
+        };
+        self.connection
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
+            .await?;
+        Ok(())
+    }
 }

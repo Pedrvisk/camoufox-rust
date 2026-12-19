@@ -77,9 +77,25 @@ workspace.
   `keep_*` settings; `--status` narrows it and `--dry-run` lists what would go
   with the size of its files. Store trait: `prunable_runs` and `delete_runs`
   (`prune_runs` is now built on them); `RunFilter` gains `since` / `until`.
+- More script commands: `page.wait_for_network_idle()`, tabs and popups
+  (`browser.pages()`, `browser.wait_for_popup()`, `page.bring_to_front()`,
+  `page.is_closed()`), iframes (`page.frame(css)`, `page.frames()`,
+  `page.wait_for_frame(url_part)`, with `locator`, `wait_for_selector`,
+  `evaluate`, `content` and nested `frame` on a frame), uploads
+  (`locator.set_input_files(path | [paths])`, `"@name"` for a file the run
+  saved), downloads (`browser.wait_for_download()` saves the file in the
+  run's files), element screenshots (`locator.screenshot(name)`) and
+  `totp(key)` for 2FA codes (RFC 6238).
+- Examples `multi_page_monitor` (several tabs, iframes, element
+  screenshots), `login_2fa` (TOTP or one-use backup codes kept in state)
+  and `weekly_report` (dashboard numbers, chart picture and CSV export sent
+  to a webhook).
 
 ### Fixed
 
+- `JugglerPage::screenshot` captured the top of the document instead of
+  the viewport once the page was scrolled: `Page.screenshot` clips in
+  document coordinates, so the scroll offset is now added.
 - `JugglerPage::handle_dialog` removes the dialog from `dialogs()` right
   away instead of waiting for `Page.dialogClosed`, so a loop answering
   dialogs no longer sees the same one twice.
@@ -101,6 +117,10 @@ workspace.
 
 ### Added
 
+- `JugglerPage::wait_for_network_idle` (no request in flight or started
+  for a quiet window, like Playwright's `networkidle`),
+  `Locator::set_input_files` (no file chooser needed),
+  `Locator::screenshot` (one element) and `JugglerPage::screenshot_area`.
 - Advanced examples: `crawler`, `parallel_tabs`, `rewrite_requests`,
   `upload_download`, `popups_dialogs`, `proxy_rotation`,
   `fingerprint_audit`, `resilient_scrape`.

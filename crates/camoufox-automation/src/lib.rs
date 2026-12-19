@@ -14,4 +14,5 @@ pub mod service;
 pub use service::{AddOutcome, AutomationService, PruneOptions, PruneReport};
 pub mod store;
 pub mod templates;
+pub mod totp;
 pub mod webhook;

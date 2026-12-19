@@ -290,6 +290,66 @@ impl Locator {
         self.page.press_key(key).await
     }
 
+    // -- Files and screenshots -------------------------------------------------------
+
+    /// Assigns local files to an `<input type=file>` (no file chooser
+    /// involved). Paths must be readable by the browser process; relative
+    /// paths are made absolute against the current directory.
+    pub async fn set_input_files(&self, files: &[impl AsRef<std::path::Path>]) -> Result<()> {
+        self.wait_until_ready(Requirement::Attached).await?;
+        let mut paths = Vec::with_capacity(files.len());
+        for file in files {
+            let file = file.as_ref();
+            let absolute = if file.is_absolute() {
+                file.to_path_buf()
+            } else {
+                std::env::current_dir()
+                    .map_err(|e| JugglerError::Io(format!("current dir: {e}")))?
+                    .join(file)
+            };
+            if !absolute.is_file() {
+                return Err(JugglerError::Io(format!(
+                    "upload file not found: {}",
+                    absolute.display()
+                )));
+            }
+            paths.push(absolute.to_string_lossy().into_owned());
+        }
+        let is_file_input = self
+            .run_on_element("el => el.tagName === 'INPUT' && el.type === 'file'")
+            .await?;
+        if is_file_input != Value::Bool(true) {
+            return Err(JugglerError::Protocol(format!(
+                "'{}' is not an <input type=file>",
+                self.selector
+            )));
+        }
+        let object_id = self.object_id().await?;
+        self.page
+            .set_file_input_files_in(self.frame.as_deref(), &object_id, paths)
+            .await
+    }
+
+    /// Screenshots just this element (PNG), scrolling it into view first.
+    pub async fn screenshot(&self, path: &std::path::Path) -> Result<()> {
+        self.wait_until_ready(Requirement::Attached).await?;
+        self.poll(
+            |probe| probe.satisfies_state(ElementState::Visible),
+            || "visible".into(),
+        )
+        .await?;
+        let object_id = self.object_id().await?;
+        let frame = self.frame.as_deref();
+        self.page.scroll_into_view_in(frame, &object_id).await?;
+        let quads = self.page.content_quads_in(frame, &object_id).await?;
+        let (x, y, width, height) = bounding_box(&quads).ok_or_else(|| {
+            JugglerError::Protocol(format!("'{}' has no layout box", self.selector))
+        })?;
+        self.page
+            .screenshot_area(path, "image/png", x, y, width, height)
+            .await
+    }
+
     // -- Reading -----------------------------------------------------------------
 
     /// `textContent` of the element (waits for it to be attached).
@@ -430,6 +490,20 @@ impl Locator {
             )
             .await
     }
+}
+
+/// Union of the quads' bounding boxes as `(x, y, width, height)`.
+fn bounding_box(quads: &[crate::dom::Quad]) -> Option<(f64, f64, f64, f64)> {
+    let mut boxes = quads.iter().map(crate::dom::Quad::bounding_box);
+    let (mut x0, mut y0, w, h) = boxes.next()?;
+    let (mut x1, mut y1) = (x0 + w, y0 + h);
+    for (x, y, w, h) in boxes {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x + w);
+        y1 = y1.max(y + h);
+    }
+    Some((x0, y0, x1 - x0, y1 - y0))
 }
 
 /// Selects the element's current content (inputs, textareas and

@@ -1,12 +1,14 @@
 //! Runs real scripts against a mock browser and a local HTTP server.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
 use camoufox_automation::model::{EventKind, RunStatus};
 use camoufox_automation::runner::{DriverFactory, RunOptions};
-use camoufox_automation::script::driver::{BrowserDriver, DriverResult, PageDriver, Target};
+use camoufox_automation::script::driver::{
+    BrowserDriver, DownloadedFile, DriverResult, FrameRef, PageDriver, Target,
+};
 use camoufox_automation::secrets::SecretBox;
 use camoufox_automation::store::SqliteAutomationStore;
 use camoufox_automation::AutomationService;
@@ -85,7 +87,10 @@ impl PageDriver for MockPage {
         Ok(())
     }
     fn inner_text(&self, t: &Target) -> DriverResult<String> {
-        Ok(format!("text of {t}"))
+        match &t.frame {
+            Some(frame) => Ok(format!("text of {t} in {frame}")),
+            None => Ok(format!("text of {t}")),
+        }
     }
     fn text_content(&self, _: &Target) -> DriverResult<Option<String>> {
         Ok(None)
@@ -99,11 +104,77 @@ impl PageDriver for MockPage {
     fn is_visible(&self, _: &Target) -> DriverResult<bool> {
         Ok(true)
     }
-    fn count(&self, _: &Target) -> DriverResult<usize> {
-        Ok(3)
+    fn count(&self, t: &Target) -> DriverResult<usize> {
+        // Not logged in yet (login_2fa takes the login path).
+        Ok(if t.selector == ".dashboard" { 0 } else { 3 })
     }
     fn wait_for(&self, _: &Target, _: &str) -> DriverResult<()> {
         Ok(())
+    }
+    fn wait_for_network_idle(&self, _: Duration, timeout: Duration) -> DriverResult<()> {
+        self.log(format!("network idle {}", timeout.as_millis()));
+        Ok(())
+    }
+    fn bring_to_front(&self) -> DriverResult<()> {
+        self.log("bring to front".into());
+        Ok(())
+    }
+    fn frames(&self) -> Vec<FrameRef> {
+        vec![
+            FrameRef {
+                id: "main".into(),
+                parent_id: None,
+                url: Some("https://shop.example/".into()),
+            },
+            FrameRef {
+                id: "frame-1".into(),
+                parent_id: Some("main".into()),
+                url: Some("https://widget.example/embed".into()),
+            },
+        ]
+    }
+    fn frame_for_element(
+        &self,
+        parent: Option<&str>,
+        selector: &str,
+    ) -> DriverResult<Option<String>> {
+        if selector == "#no-frame" {
+            return Ok(None);
+        }
+        Ok(Some(match parent {
+            Some(p) => format!("{p}/child"),
+            None => "frame-1".into(),
+        }))
+    }
+    fn wait_for_frame(&self, needle: &str, _: Duration) -> DriverResult<String> {
+        if "https://widget.example/embed".contains(needle) {
+            Ok("frame-1".into())
+        } else {
+            Err(format!("no frame with URL containing '{needle}'"))
+        }
+    }
+    fn frame_evaluate(&self, frame: &str, expression: &str) -> DriverResult<serde_json::Value> {
+        Ok(serde_json::json!({ "frame": frame, "js": expression }))
+    }
+    fn frame_content(&self, frame: &str) -> DriverResult<String> {
+        Ok(format!("<p>{frame}</p>"))
+    }
+    fn set_input_files(&self, t: &Target, files: &[PathBuf]) -> DriverResult<()> {
+        for f in files {
+            if !f.is_file() {
+                return Err(format!("upload file not found: {}", f.display()));
+            }
+        }
+        let names: Vec<String> = files
+            .iter()
+            .map(|f| f.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        self.log(format!("upload {t} {}", names.join(",")));
+        Ok(())
+    }
+    fn screenshot_element(&self, t: &Target, path: &Path) -> DriverResult<()> {
+        self.log(format!("element screenshot {t}"));
+        std::fs::write(path, b"\x89PNG element").map_err(|e| e.to_string())
     }
 }
 
@@ -125,6 +196,34 @@ impl BrowserDriver for MockBrowser {
         (*self.launched.lock().unwrap()).then(|| self.page.clone() as Arc<dyn PageDriver>)
     }
     fn close(&self) {}
+    fn pages(&self) -> Vec<Arc<dyn PageDriver>> {
+        vec![self.page.clone(), self.page.clone()]
+    }
+    fn wait_for_popup(&self, _: Duration) -> DriverResult<Arc<dyn PageDriver>> {
+        self.page.log("popup".into());
+        Ok(self.page.clone())
+    }
+    fn wait_for_download(&self, _: Duration) -> DriverResult<DownloadedFile> {
+        let dir = std::env::temp_dir().join(format!(
+            "camoufox-automation-mock-dl-{}-{}",
+            std::process::id(),
+            rand_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("uuid-1234");
+        std::fs::write(&path, "name,value\na,1\n").unwrap();
+        Ok(DownloadedFile {
+            path,
+            suggested_name: "report.csv".into(),
+            url: "https://shop.example/export.csv".into(),
+        })
+    }
+}
+
+fn rand_suffix() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    N.fetch_add(1, Ordering::SeqCst)
 }
 
 fn setup() -> (AutomationService, Arc<MockBrowser>) {
@@ -397,20 +496,34 @@ async fn example_automations_run_on_mock() {
     let base = echo_server().await;
     svc.set_secret("portal_password", "pw").await.unwrap();
     svc.set_secret("api_token", "tok").await.unwrap();
+    svc.set_secret("portal_totp_key", "JBSWY3DPEHPK3PXP")
+        .await
+        .unwrap();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/automation");
-    let cases: [Case; 6] = [
+    let cases: [Case; 9] = [
         ("daily_screenshot", &[], None),
         ("hello_http", &[("url", "")], None),
         ("login_with_secret", &[], None),
         ("cloudflare_check", &[], None),
         ("scrape_to_api", &[("api", "")], None),
         ("price_watch", &[("notify_url", "")], None),
+        ("multi_page_monitor", &[("notify_url", "")], None),
+        ("login_2fa", &[], None),
+        ("weekly_report", &[("report_url", "")], None),
     ];
     for (name, vars, expected_error) in cases {
         let (record, _) = svc
             .add_file(&dir.join(format!("{name}.rhai")))
             .await
             .unwrap();
+        if name == "multi_page_monitor" {
+            // Values from a "previous run", so every page counts as changed.
+            let last = serde_json::json!({ "status": "up", "pricing": "$9", "widget": "1" });
+            svc.store()
+                .set_state(&record.id, "last_values", Some(&last))
+                .await
+                .unwrap();
+        }
         let mut opts = RunOptions::default();
         for (k, _) in vars {
             opts.vars
@@ -425,5 +538,175 @@ async fn example_automations_run_on_mock() {
                 run.error
             ),
         }
+        if name == "multi_page_monitor" {
+            assert_eq!(run.outputs["changes"], serde_json::json!(3));
+            let files = svc.store().list_artifacts(&run.id).await.unwrap();
+            assert_eq!(files.len(), 3, "one element screenshot per change");
+        }
+        if name == "weekly_report" {
+            let files = svc.store().list_artifacts(&run.id).await.unwrap();
+            let kinds: Vec<_> = files.iter().map(|f| f.kind.as_str()).collect();
+            assert_eq!(kinds, ["screenshot", "download"]);
+        }
     }
+}
+
+/// Network idle, tabs, popups, frames, uploads, downloads and element
+/// screenshots reach the driver and land in the timeline and run files.
+#[tokio::test(flavor = "multi_thread")]
+async fn tabs_frames_files_and_network_idle() {
+    let (svc, browser) = setup();
+    let script = r##"
+        config(#{ id: "more_api" });
+        let page = browser.new_page();
+        page.navigate("https://shop.example/");
+        page.wait_for_network_idle();
+        page.wait_for_network_idle(1234);
+        page.bring_to_front();
+        emit("closed", page.is_closed());
+        emit("tabs", browser.pages().len());
+
+        page.locator("a[target=_blank]").click();
+        let popup = browser.wait_for_popup(5000);
+        emit("popup_url", popup.url());
+
+        let frame = page.frame("iframe#widget");
+        emit("frame_text", frame.locator(".value").inner_text());
+        emit("frame_url", frame.url());
+        emit("frame_eval", frame.evaluate("1 + 1").frame);
+        emit("nested", frame.frame("iframe").evaluate("x").frame);
+        emit("frames", page.frames().len());
+        emit("by_url", page.wait_for_frame("widget.example").content());
+        frame.wait_for_selector("button", 2000).click();
+
+        page.locator("#chart").screenshot("chart");
+        page.locator("input[type=file]").set_input_files("@chart");
+
+        let file = browser.wait_for_download();
+        emit("download", file);
+        page.locator("input[type=file]").set_input_files(["@chart", `@${file.artifact}`]);
+        emit("code", totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ").len());
+        emit("code8", totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 8, 30).len());
+    "##;
+    svc.add_script(script, None, None).await.unwrap();
+    let run = svc
+        .run_now("more_api", RunOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(run.status, RunStatus::Succeeded, "{:?}", run.error);
+    let out = &run.outputs;
+    assert_eq!(out["closed"], serde_json::json!(false));
+    assert_eq!(out["tabs"], serde_json::json!(2));
+    assert_eq!(out["popup_url"], serde_json::json!("https://shop.example/"));
+    assert_eq!(
+        out["frame_text"],
+        serde_json::json!("text of .value in frame-1")
+    );
+    assert_eq!(
+        out["frame_url"],
+        serde_json::json!("https://widget.example/embed")
+    );
+    assert_eq!(out["frame_eval"], serde_json::json!("frame-1"));
+    assert_eq!(out["nested"], serde_json::json!("frame-1/child"));
+    assert_eq!(out["frames"], serde_json::json!(1), "main frame left out");
+    assert_eq!(out["by_url"], serde_json::json!("<p>frame-1</p>"));
+    assert_eq!(out["download"]["name"], serde_json::json!("report.csv"));
+    assert_eq!(out["download"]["artifact"], serde_json::json!("report"));
+    assert_eq!(out["download"]["bytes"], serde_json::json!(15));
+    assert_eq!(out["code"], serde_json::json!(6));
+    assert_eq!(out["code8"], serde_json::json!(8));
+
+    let calls = browser.page.calls.lock().unwrap().clone();
+    for expected in [
+        "network idle 30000",
+        "network idle 1234",
+        "bring to front",
+        "popup",
+        "element screenshot #chart",
+        "upload input[type=file] chart.png",
+        "upload input[type=file] chart.png,report.csv",
+    ] {
+        assert!(
+            calls.iter().any(|c| c == expected),
+            "{expected} not in {calls:?}"
+        );
+    }
+
+    let artifacts = svc.store().list_artifacts(&run.id).await.unwrap();
+    let kinds: Vec<_> = artifacts
+        .iter()
+        .map(|a| (a.kind.as_str(), a.name.as_str()))
+        .collect();
+    assert_eq!(kinds, [("screenshot", "chart"), ("download", "report")]);
+    let csv = std::fs::read_to_string(&artifacts[1].path).unwrap();
+    assert!(csv.starts_with("name,value"));
+    assert!(artifacts[1].path.ends_with("report.csv"));
+
+    let events = svc.events(&run.id, 0).await.unwrap();
+    for label in [
+        "wait for network idle",
+        "frame iframe#widget",
+        "wait for download",
+    ] {
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == EventKind::Step && e.message == label),
+            "no step '{label}'"
+        );
+    }
+    assert!(events
+        .iter()
+        .any(|e| e.message == "downloaded report.csv (15 bytes)"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_frame_and_upload_file_are_clear_errors() {
+    let (svc, _) = setup();
+    svc.add_script(
+        r##"config(#{ id: "no_frame" });
+           let page = browser.new_page();
+           page.frame("#no-frame");"##,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let run = svc
+        .run_now("no_frame", RunOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(run.status, RunStatus::Failed);
+    let err = run.error.unwrap();
+    assert!(
+        err.contains("no iframe with a document matches '#no-frame'"),
+        "{err}"
+    );
+
+    svc.add_script(
+        r##"config(#{ id: "no_file" });
+           let page = browser.new_page();
+           page.locator("input").set_input_files("/definitely/not/here.txt");"##,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let run = svc.run_now("no_file", RunOptions::default()).await.unwrap();
+    assert_eq!(run.status, RunStatus::Failed);
+    let err = run.error.unwrap();
+    assert!(err.contains("upload file not found"), "{err}");
+
+    svc.add_script(
+        r##"config(#{ id: "bad_totp" }); totp("not base32!");"##,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let run = svc
+        .run_now("bad_totp", RunOptions::default())
+        .await
+        .unwrap();
+    assert!(run.error.unwrap().contains("bad TOTP key"));
 }
