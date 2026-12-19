@@ -84,6 +84,25 @@ The CLI ships every backend. As a library, `camoufox-store` enables only
 camoufox-store = { version = "0.9", features = ["mysql", "s3"] }
 ```
 
+## Examples
+
+Runnable programs live in
+[`crates/camoufox-juggler/examples`](crates/camoufox-juggler/examples)
+(run `camoufox fetch` first):
+
+| Example | What it shows |
+| --- | --- |
+| `scrape` | `LaunchOptions::builder()`, `wait_for_selector`, reading text and links |
+| `proxy` | `ProxyConfig::parse` with credentials, `geoip_auto()` |
+| `orchestrator` | one persona per domain, concurrent sessions, persistent rotation |
+| `har` | recording a page load to a `.har` file |
+| `cloudflare` | getting through Cloudflare challenges |
+
+```bash
+cargo run -p camoufox-juggler --example scrape -- https://news.ycombinator.com ".titleline > a"
+cargo run -p camoufox-juggler --example proxy -- "http://user:pass@proxy.example:3128"
+```
+
 ## Library
 
 ```rust
@@ -817,8 +836,8 @@ Items marked ✅ are done.
 - ✅ **`LaunchOptions`:** `LaunchOptions::builder()` with chainable setters
   (`os`, `locale`, `proxy`, `pref`, `geoip_auto`, `window`…) and a
   validating `build()`; the public fields still work.
-- **`examples/`:** runnable examples for scraping, authenticated proxies,
-  the orchestrator, HAR and Cloudflare.
+- ✅ **`examples/`:** runnable examples for scraping, authenticated proxies,
+  the orchestrator, HAR and Cloudflare (`crates/camoufox-juggler/examples`).
 
 #### 4. Architecture
 

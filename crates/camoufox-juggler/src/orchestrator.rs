@@ -128,6 +128,10 @@ struct OrchestratorInner {
 }
 
 /// Pool of persona-driven browser sessions.
+///
+/// Cloning is cheap and shares the pool (store, rotation state and
+/// concurrency slots), so clones can launch from several tasks.
+#[derive(Clone)]
 pub struct Orchestrator {
     inner: Arc<OrchestratorInner>,
 }
