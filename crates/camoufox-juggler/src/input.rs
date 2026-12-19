@@ -70,6 +70,31 @@ impl MouseButton {
     }
 }
 
+/// Intermediate mouse moves used by [`JugglerPage::drag_and_drop`].
+pub const DEFAULT_DRAG_STEPS: u32 = 5;
+
+/// Points a drag passes through: a small first step past the platform's
+/// drag threshold, then `steps` evenly spaced points ending at `to`.
+fn drag_path(from: (f64, f64), to: (f64, f64), steps: u32) -> Vec<(f64, f64)> {
+    let steps = steps.max(1);
+    let (x0, y0) = from;
+    let (x1, y1) = to;
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let length = (dx * dx + dy * dy).sqrt();
+    let mut points = Vec::with_capacity(steps as usize + 1);
+    if length > 0.0 {
+        // Firefox only starts a drag once the pointer has moved a few
+        // pixels with the button held.
+        let nudge = 10.0_f64.min(length) / length;
+        points.push((x0 + dx * nudge, y0 + dy * nudge));
+    }
+    points.extend((1..=steps).map(|i| {
+        let t = f64::from(i) / f64::from(steps);
+        (x0 + dx * t, y0 + dy * t)
+    }));
+    points
+}
+
 /// Parameters of a single `Page.dispatchMouseEvent` call.
 #[derive(Debug, Clone)]
 struct MouseEventParams<'a> {
@@ -280,6 +305,53 @@ impl JugglerPage {
             buttons: 0,
         })
         .await
+    }
+
+    /// Drags with the left button from `from` to `to` and drops there,
+    /// firing the HTML5 drag events (`dragstart`, `dragover`, `drop`,
+    /// `dragend`) as well as the mouse events.
+    ///
+    /// Uses [`DEFAULT_DRAG_STEPS`] intermediate moves; see
+    /// [`JugglerPage::drag_and_drop_with`].
+    pub async fn drag_and_drop(&self, from: (f64, f64), to: (f64, f64)) -> Result<()> {
+        self.drag_and_drop_with(from, to, DEFAULT_DRAG_STEPS, Modifiers::NONE)
+            .await
+    }
+
+    /// Like [`JugglerPage::drag_and_drop`] with an explicit number of
+    /// intermediate mouse moves (at least 1) and held modifiers (for
+    /// example `Modifiers::ALT` to request a copy).
+    ///
+    /// Juggler starts a native drag session when a move with the button
+    /// held fires `dragstart`, turns later moves into `dragover` and the
+    /// final `mouseup` into `drop` + `dragend`
+    /// (`Page.dispatchMouseEvent`, which drives the content-side
+    /// `dispatchDragEvent`).
+    pub async fn drag_and_drop_with(
+        &self,
+        from: (f64, f64),
+        to: (f64, f64),
+        steps: u32,
+        modifiers: Modifiers,
+    ) -> Result<()> {
+        let (x0, y0) = from;
+        let (x1, y1) = to;
+        self.mouse_move(x0, y0).await?;
+        self.mouse_down(x0, y0, MouseButton::Left, modifiers, 1)
+            .await?;
+        for (x, y) in drag_path(from, to, steps) {
+            self.dispatch_mouse(MouseEventParams {
+                event_type: "mousemove",
+                x,
+                y,
+                button: MouseButton::Left,
+                modifiers,
+                click_count: 0,
+                buttons: 1,
+            })
+            .await?;
+        }
+        self.mouse_up(x1, y1, MouseButton::Left, modifiers, 1).await
     }
 
     async fn dispatch_mouse(&self, event: MouseEventParams<'_>) -> Result<()> {
@@ -555,6 +627,30 @@ mod tests {
         let unknown = KeyDescriptor::named("Pause");
         assert_eq!(unknown.key, "Pause");
         assert_eq!(unknown.key_code, 0);
+    }
+
+    #[test]
+    fn drag_path_nudges_then_ends_at_the_target() {
+        let path = drag_path((0.0, 0.0), (100.0, 0.0), 4);
+        assert_eq!(
+            path,
+            vec![
+                (10.0, 0.0),
+                (25.0, 0.0),
+                (50.0, 0.0),
+                (75.0, 0.0),
+                (100.0, 0.0)
+            ]
+        );
+        // Zero steps still reaches the target; a zero-length drag has no nudge.
+        assert_eq!(
+            drag_path((1.0, 1.0), (4.0, 5.0), 0).last(),
+            Some(&(4.0, 5.0))
+        );
+        assert_eq!(
+            drag_path((3.0, 3.0), (3.0, 3.0), 2),
+            vec![(3.0, 3.0), (3.0, 3.0)]
+        );
     }
 
     #[test]

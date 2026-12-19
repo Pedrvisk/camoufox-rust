@@ -241,6 +241,16 @@ impl Locator {
         self.page.mouse_move(x, y).await
     }
 
+    /// Drags this element onto `target` (center to center) and drops it,
+    /// firing the HTML5 drag-and-drop events. Both elements are awaited
+    /// and scrolled into view first, so they should fit in the viewport
+    /// together.
+    pub async fn drag_to(&self, target: &Locator) -> Result<()> {
+        let from = self.actionable_point().await?;
+        let to = target.actionable_point().await?;
+        self.page.drag_and_drop(from, to).await
+    }
+
     /// Focuses the element.
     pub async fn focus(&self) -> Result<()> {
         self.wait_until_ready(Requirement::Attached).await?;
