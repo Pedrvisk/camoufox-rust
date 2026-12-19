@@ -163,10 +163,225 @@ pub struct PreparedLaunch {
 }
 
 impl LaunchOptions {
+    /// Starts a [`LaunchOptionsBuilder`] from the defaults.
+    ///
+    /// ```
+    /// use camoufox::builder::{HeadlessMode, LaunchOptions};
+    /// use camoufox_core::os::SupportedOs;
+    ///
+    /// let options = LaunchOptions::builder()
+    ///     .os(SupportedOs::Windows)
+    ///     .headless(HeadlessMode::On)
+    ///     .locale("en-US")
+    ///     .geoip_auto()
+    ///     .block_images(true)
+    ///     .window(1280, 800)
+    ///     .pref("media.autoplay.default", 5)
+    ///     .build()
+    ///     .unwrap();
+    /// assert_eq!(options.os, vec![SupportedOs::Windows]);
+    /// assert_eq!(options.window, Some((1280, 800)));
+    /// ```
+    pub fn builder() -> LaunchOptionsBuilder {
+        LaunchOptionsBuilder::default()
+    }
+
     /// Validates the OS list.
     pub fn validate_os_list(&self) -> Result<()> {
         camoufox_core::os::validate_os(&self.os)?;
         Ok(())
+    }
+}
+
+/// Chainable builder for [`LaunchOptions`] (see [`LaunchOptions::builder`]).
+///
+/// Every field of [`LaunchOptions`] stays public, so struct literals with
+/// `..Default::default()` keep working; the builder is a more readable way
+/// to set a handful of the 30+ options. List options (`os`, `locale`,
+/// `addons`, `fonts`, `args`) append; use the plural setters to replace
+/// the whole list.
+#[derive(Debug, Clone, Default)]
+#[must_use = "call .build() to get the LaunchOptions"]
+pub struct LaunchOptionsBuilder {
+    options: LaunchOptions,
+}
+
+macro_rules! setters {
+    ($($(#[$doc:meta])* $name:ident: $ty:ty),* $(,)?) => {
+        $(
+            $(#[$doc])*
+            pub fn $name(mut self, value: $ty) -> Self {
+                self.options.$name = value;
+                self
+            }
+        )*
+    };
+}
+
+macro_rules! optional_setters {
+    ($($(#[$doc:meta])* $name:ident: $ty:ty),* $(,)?) => {
+        $(
+            $(#[$doc])*
+            pub fn $name(mut self, value: impl Into<$ty>) -> Self {
+                self.options.$name = Some(value.into());
+                self
+            }
+        )*
+    };
+}
+
+impl LaunchOptionsBuilder {
+    setters! {
+        /// Headless mode (default: headful).
+        headless: HeadlessMode,
+        /// Block all images.
+        block_images: bool,
+        /// Block WebRTC entirely.
+        block_webrtc: bool,
+        /// Block WebGL (special cases only: it is a leak in itself).
+        block_webgl: bool,
+        /// Disable Cross-Origin-Opener-Policy (lets clicks reach
+        /// cross-origin iframes).
+        disable_coop: bool,
+        /// Don't pass the OS-specific system fonts.
+        custom_fonts_only: bool,
+        /// Allow scripts in the main world.
+        main_world_eval: bool,
+        /// Keep the HTTP cache (uses more memory).
+        enable_cache: bool,
+        /// Print the config sent to Camoufox.
+        debug: bool,
+        /// Silence leak warnings.
+        i_know_what_im_doing: bool,
+        /// Replace the default addons to exclude.
+        exclude_addons: Vec<camoufox_pkgman::DefaultAddon>,
+    }
+
+    optional_setters! {
+        /// Constrain the generated screen size.
+        screen: ScreenConstraints,
+        /// Use this fingerprint verbatim.
+        fingerprint: BrowserProfile,
+        /// Firefox version (defaults to the current Camoufox release).
+        ff_version: String,
+        /// Custom browser executable.
+        executable_path: PathBuf,
+        /// Browser proxy.
+        proxy: crate::proxy::ProxyConfig,
+        /// Deterministic fingerprint seed.
+        fingerprint_seed: u64,
+        /// Use a persisted persona.
+        persona: camoufox_core::persona::PersonaRecord,
+        /// Reuse a persistent profile directory.
+        persistent_profile: PathBuf,
+    }
+
+    /// Adds an OS to pick the fingerprint from (call several times for a
+    /// random choice among them).
+    pub fn os(mut self, os: SupportedOs) -> Self {
+        self.options.os.push(os);
+        self
+    }
+
+    /// Replaces the OS list.
+    pub fn os_list(mut self, os: impl IntoIterator<Item = SupportedOs>) -> Self {
+        self.options.os = os.into_iter().collect();
+        self
+    }
+
+    /// Adds a locale; the first one drives the Intl API.
+    pub fn locale(mut self, locale: impl Into<String>) -> Self {
+        self.options.locale.push(locale.into());
+        self
+    }
+
+    /// Adds an unpacked Firefox addon directory.
+    pub fn addon(mut self, path: impl Into<String>) -> Self {
+        self.options.addons.push(path.into());
+        self
+    }
+
+    /// Adds a font to load.
+    pub fn font(mut self, font: impl Into<String>) -> Self {
+        self.options.fonts.push(font.into());
+        self
+    }
+
+    /// Adds a browser argument.
+    pub fn arg(mut self, arg: impl Into<String>) -> Self {
+        self.options.args.push(arg.into());
+        self
+    }
+
+    /// Adds several browser arguments.
+    pub fn args<I, S>(mut self, args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.options.args.extend(args.into_iter().map(Into::into));
+        self
+    }
+
+    /// Sets an extra environment variable for the browser process.
+    pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.options.env.insert(key.into(), value.into());
+        self
+    }
+
+    /// Sets a Firefox user preference.
+    pub fn pref(mut self, name: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.options
+            .firefox_user_prefs
+            .insert(name.into(), value.into());
+        self
+    }
+
+    /// Fixed window size instead of a generated one.
+    pub fn window(mut self, width: u32, height: u32) -> Self {
+        self.options.window = Some((width, height));
+        self
+    }
+
+    /// Resolve geolocation, timezone and locale from the public IP (seen
+    /// through the proxy, when one is set).
+    pub fn geoip_auto(mut self) -> Self {
+        self.options.geoip = Some(None);
+        self
+    }
+
+    /// Resolve geolocation, timezone and locale from this IP.
+    pub fn geoip_ip(mut self, ip: impl Into<String>) -> Self {
+        self.options.geoip = Some(Some(ip.into()));
+        self
+    }
+
+    /// Humanize cursor movement at the default speed.
+    pub fn humanize(mut self) -> Self {
+        self.options.humanize = Some(None);
+        self
+    }
+
+    /// Humanize cursor movement, each move taking at most `seconds`.
+    pub fn humanize_max(mut self, seconds: f64) -> Self {
+        self.options.humanize = Some(Some(seconds));
+        self
+    }
+
+    /// Validates the OS list and the proxy, then returns the options.
+    pub fn build(self) -> Result<LaunchOptions> {
+        if !self.options.os.is_empty() {
+            self.options.validate_os_list()?;
+        }
+        if let Some(proxy) = &self.options.proxy {
+            proxy.endpoint()?;
+        }
+        Ok(self.options)
+    }
+
+    /// Returns the options without validation.
+    pub fn build_unchecked(self) -> LaunchOptions {
+        self.options
     }
 }
 
@@ -460,4 +675,63 @@ pub async fn prepare(options: &LaunchOptions) -> Result<PreparedLaunch> {
         spoofs_window_dimensions: spoofs_window_dimensions(&config),
         config,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proxy::ProxyConfig;
+
+    #[test]
+    fn builder_sets_fields() {
+        let options = LaunchOptions::builder()
+            .os(SupportedOs::Linux)
+            .os(SupportedOs::Macos)
+            .locale("pt-BR")
+            .locale("en-US")
+            .arg("--a")
+            .args(["--b", "--c"])
+            .env("K", "V")
+            .pref("x.y", true)
+            .geoip_ip("1.2.3.4")
+            .humanize_max(1.5)
+            .proxy(ProxyConfig::parse("u:p@h:3128").unwrap())
+            .fingerprint_seed(7u64)
+            .persistent_profile("/tmp/p")
+            .block_webrtc(true)
+            .build()
+            .unwrap();
+        assert_eq!(options.os, vec![SupportedOs::Linux, SupportedOs::Macos]);
+        assert_eq!(options.locale, vec!["pt-BR", "en-US"]);
+        assert_eq!(options.args, vec!["--a", "--b", "--c"]);
+        assert_eq!(options.env["K"], "V");
+        assert_eq!(options.firefox_user_prefs["x.y"], Value::Bool(true));
+        assert_eq!(options.geoip, Some(Some("1.2.3.4".into())));
+        assert_eq!(options.humanize, Some(Some(1.5)));
+        assert_eq!(options.fingerprint_seed, Some(7));
+        assert_eq!(
+            options.persistent_profile.as_deref(),
+            Some(std::path::Path::new("/tmp/p"))
+        );
+        assert!(options.block_webrtc);
+        assert_eq!(options.proxy.unwrap().username.as_deref(), Some("u"));
+
+        let replaced = LaunchOptions::builder()
+            .os(SupportedOs::Linux)
+            .os_list([SupportedOs::Windows])
+            .build()
+            .unwrap();
+        assert_eq!(replaced.os, vec![SupportedOs::Windows]);
+    }
+
+    #[test]
+    fn builder_validates_proxy() {
+        let bad = ProxyConfig {
+            server: "ftp://h:1".into(),
+            ..Default::default()
+        };
+        assert!(LaunchOptions::builder().proxy(bad.clone()).build().is_err());
+        let unchecked = LaunchOptions::builder().proxy(bad).build_unchecked();
+        assert_eq!(unchecked.proxy.unwrap().server, "ftp://h:1");
+    }
 }

@@ -92,11 +92,13 @@ use camoufox_core::os::SupportedOs;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let options = LaunchOptions {
-        os: vec![SupportedOs::Linux],
-        headless: HeadlessMode::On,
-        ..Default::default()
-    };
+    let options = LaunchOptions::builder()
+        .os(SupportedOs::Linux)
+        .headless(HeadlessMode::On)
+        .locale("en-US")
+        .build()?;
+    // Every field is also public, so a struct literal with
+    // `..Default::default()` works too.
 
     // Option A: prepare and hand off to any Playwright driver
     let prepared = prepare(&options).await?;
@@ -786,7 +788,9 @@ Items marked ✅ are done.
 - ✅ **Proxy:** a single `ProxyConfig::parse` built on the `url` crate
   (percent-encoded credentials, IPv6, default ports) replaces the five
   hand-written parsers.
-- **`LaunchOptions`:** a builder, since the struct has more than 30 fields.
+- ✅ **`LaunchOptions`:** `LaunchOptions::builder()` with chainable setters
+  (`os`, `locale`, `proxy`, `pref`, `geoip_auto`, `window`…) and a
+  validating `build()`; the public fields still work.
 - **`examples/`:** runnable examples for scraping, authenticated proxies,
   the orchestrator, HAR and Cloudflare.
 
