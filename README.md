@@ -25,7 +25,7 @@ crates.io):
 | [`camoufox-geoip`](crates/camoufox-geoip/README.md) | Public IP (proxy-aware) and MaxMind geolocation | [README](crates/camoufox-geoip/README.md) · [docs.rs](https://docs.rs/camoufox-geoip) |
 | [`camoufox-webgl`](crates/camoufox-webgl/README.md) | Weighted WebGL fingerprint sampling from an embedded dataset | [README](crates/camoufox-webgl/README.md) · [docs.rs](https://docs.rs/camoufox-webgl) |
 | [`camoufox-virtdisplay`](crates/camoufox-virtdisplay/README.md) | Xvfb virtual displays (Linux) | [README](crates/camoufox-virtdisplay/README.md) · [docs.rs](https://docs.rs/camoufox-virtdisplay) |
-| [`examples`](examples) | 25 runnable programs (`cargo run --example <name>`), not published | [table below](#examples) |
+| [`examples`](examples) | 26 runnable programs (`cargo run --example <name>`), not published | [table below](#examples) |
 
 ## Quick start
 
@@ -94,6 +94,7 @@ back to a sensible default.
 | Scale | [`page_pool`](examples/page_pool.rs) | visiting many URLs with a few reused pages | `cargo run --example page_pool -- https://example.com https://example.org` |
 | Scale | [`orchestrator`](examples/orchestrator.rs) | one persona per domain, concurrent sessions, persistent rotation | `cargo run --example orchestrator -- example.com example.org` |
 | Scale | [`browser_pool`](examples/browser_pool.rs) | reusing whole browsers across orchestrated sessions | `cargo run --example browser_pool` |
+| Scale | [`persona_proxies`](examples/persona_proxies.rs) | one proxy pinned per persona from a list, benching proxies that get blocked | `cargo run --example persona_proxies -- proxies.txt shop.example news.example` |
 | Scale | [`persona_metrics`](examples/persona_metrics.rs) | recording outcomes, resting/retiring personas, reading metrics | `cargo run --example persona_metrics -- shop.example news.example` |
 | Scale | [`cloudflare`](examples/cloudflare.rs) | getting through Cloudflare challenges | `cargo run --example cloudflare -- https://protected.example` |
 | Advanced | [`crawler`](examples/crawler.rs) | multi-domain crawl: orchestrator, sticky personas, browser + page pools, Cloudflare, metrics, auto-resting personas, health restarts | `cargo run --example crawler -- https://example.com/ https://example.org/` |

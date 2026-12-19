@@ -7,6 +7,12 @@
 //! sessions hand their browser back to a pool and later sessions of the
 //! same persona reuse it instead of launching a new one.
 //!
+//! With [`Orchestrator::set_proxies`], every persona is pinned to one proxy
+//! from a list (spread evenly, kept across runs). Proxies collect metrics
+//! like personas and can be rested or retired by their own
+//! [`RetirementPolicy`] ([`Orchestrator::set_proxy_retirement_policy`]);
+//! a persona whose proxy is benched moves to another one.
+//!
 //! ```no_run
 //! # async fn demo() -> camoufox_core::Result<()> {
 //! use std::sync::Arc;
@@ -45,6 +51,7 @@ use camoufox_core::rotation::{RotationContext, RotationDecision, RotationPolicy,
 use camoufox_store::{open as open_store, PersonaStore};
 
 use camoufox::builder::LaunchOptions;
+use camoufox::proxy::ProxyConfig;
 
 /// Orchestrator configuration.
 #[derive(Debug, Clone)]
@@ -136,6 +143,8 @@ pub enum RetireAction {
 /// A browser waiting in the pool.
 struct IdleBrowser {
     persona_id: String,
+    /// Proxy key the browser was launched with.
+    proxy: Option<String>,
     browser: crate::browser::JugglerBrowser,
     /// Sessions this browser has served.
     uses: u32,
@@ -165,11 +174,79 @@ pub struct RotationBookkeeping {
     /// rest; the block rate is judged on visits after that.
     #[serde(default)]
     pub rest_baseline: BTreeMap<String, (u64, u64)>,
+    /// persona id → proxy key it is pinned to (see
+    /// [`Orchestrator::set_proxies`]).
+    #[serde(default)]
+    pub persona_proxies: BTreeMap<String, String>,
+    /// proxy key → outcome counters of the sessions that used it.
+    #[serde(default)]
+    pub proxy_metrics: BTreeMap<String, crate::metrics::PersonaMetrics>,
+    /// Proxies taken out of rotation for good.
+    #[serde(default)]
+    pub proxies_retired: std::collections::BTreeSet<String>,
+    /// proxy key → Unix time (seconds) until which it rests.
+    #[serde(default)]
+    pub proxies_resting: BTreeMap<String, u64>,
+    /// proxy key → `(visits, blocked)` when it last came back from a rest.
+    #[serde(default)]
+    pub proxy_rest_baseline: BTreeMap<String, (u64, u64)>,
 }
 
 /// Id of the store record that holds the orchestrator's bookkeeping (it
 /// is not a real persona; listings should skip it).
 pub const BOOKKEEPING_PERSONA_ID: &str = "__rotation_state__";
+
+/// Stable key of a proxy in the bookkeeping: `scheme://host:port`, with
+/// `user@` in front when it has a username (many providers pick the exit
+/// by username). The password is never stored.
+pub fn proxy_key(proxy: &ProxyConfig) -> String {
+    let proxy = proxy.normalized();
+    match proxy.username.as_deref().filter(|user| !user.is_empty()) {
+        Some(user) => format!("{user}@{}", proxy.server),
+        None => proxy.server,
+    }
+}
+
+/// The bench maps of personas or of proxies.
+struct Bench<'a> {
+    retired: &'a mut std::collections::BTreeSet<String>,
+    resting: &'a mut BTreeMap<String, u64>,
+    baseline: &'a mut BTreeMap<String, (u64, u64)>,
+}
+
+/// Retires or rests `id` when its block rate since its last rest is over
+/// `policy`'s limit.
+fn bench_if_blocked(
+    id: &str,
+    metrics: &crate::metrics::PersonaMetrics,
+    bench: Bench<'_>,
+    policy: &RetirementPolicy,
+    now: u64,
+) -> Option<RetireAction> {
+    let (base_visits, base_blocked) = bench.baseline.get(id).copied().unwrap_or_default();
+    let visits = metrics.visits.saturating_sub(base_visits);
+    let blocked = metrics.blocked.saturating_sub(base_blocked);
+    if visits == 0 || visits < policy.min_visits {
+        return None;
+    }
+    if (blocked as f64 / visits as f64) <= policy.max_block_rate {
+        return None;
+    }
+    match policy.action {
+        RetireAction::Retire => {
+            bench.retired.insert(id.to_string());
+        }
+        RetireAction::Rest(duration) => {
+            bench
+                .resting
+                .insert(id.to_string(), now + duration.as_secs());
+            bench
+                .baseline
+                .insert(id.to_string(), (metrics.visits, metrics.blocked));
+        }
+    }
+    Some(policy.action)
+}
 
 impl RotationBookkeeping {
     /// Loads the bookkeeping persisted in a persona store (empty when the
@@ -187,6 +264,15 @@ impl RotationBookkeeping {
                 .is_some_and(|until| *until > now)
     }
 
+    /// Whether the proxy with `key` is retired or resting at `now`.
+    pub fn is_proxy_benched(&self, key: &str, now: u64) -> bool {
+        self.proxies_retired.contains(key)
+            || self
+                .proxies_resting
+                .get(key)
+                .is_some_and(|until| *until > now)
+    }
+
     /// Applies `policy` to a persona's metrics after a session: retires
     /// it or sends it to rest when its block rate (since its last rest)
     /// is too high. Returns the action taken.
@@ -196,32 +282,73 @@ impl RotationBookkeeping {
         policy: &RetirementPolicy,
         now: u64,
     ) -> Option<RetireAction> {
-        let metrics = self.metrics.get(persona_id)?;
-        let (base_visits, base_blocked) = self
-            .rest_baseline
-            .get(persona_id)
-            .copied()
-            .unwrap_or_default();
-        let visits = metrics.visits.saturating_sub(base_visits);
-        let blocked = metrics.blocked.saturating_sub(base_blocked);
-        if visits == 0 || visits < policy.min_visits {
-            return None;
-        }
-        if (blocked as f64 / visits as f64) <= policy.max_block_rate {
-            return None;
-        }
-        match policy.action {
-            RetireAction::Retire => {
-                self.retired.insert(persona_id.to_string());
+        bench_if_blocked(
+            persona_id,
+            self.metrics.get(persona_id)?,
+            Bench {
+                retired: &mut self.retired,
+                resting: &mut self.resting,
+                baseline: &mut self.rest_baseline,
+            },
+            policy,
+            now,
+        )
+    }
+
+    /// Same as `apply_retirement`, for a proxy.
+    fn apply_proxy_retirement(
+        &mut self,
+        key: &str,
+        policy: &RetirementPolicy,
+        now: u64,
+    ) -> Option<RetireAction> {
+        bench_if_blocked(
+            key,
+            self.proxy_metrics.get(key)?,
+            Bench {
+                retired: &mut self.proxies_retired,
+                resting: &mut self.proxies_resting,
+                baseline: &mut self.proxy_rest_baseline,
+            },
+            policy,
+            now,
+        )
+    }
+
+    /// Picks the proxy for `persona_id`: its pinned proxy while that one is
+    /// in `proxies` and not benched, otherwise the usable proxy with the
+    /// fewest pinned personas (first in list order on ties), which becomes
+    /// its new pin. `None` when every proxy is benched.
+    fn assign_proxy(
+        &mut self,
+        persona_id: &str,
+        proxies: &[ProxyConfig],
+        now: u64,
+    ) -> Option<ProxyConfig> {
+        let keyed: Vec<(String, &ProxyConfig)> = proxies
+            .iter()
+            .map(|proxy| (proxy_key(proxy), proxy))
+            .collect();
+        if let Some(pinned) = self.persona_proxies.get(persona_id) {
+            if !self.is_proxy_benched(pinned, now) {
+                if let Some((_, proxy)) = keyed.iter().find(|(key, _)| key == pinned) {
+                    return Some((*proxy).clone());
+                }
             }
-            RetireAction::Rest(duration) => {
-                self.resting
-                    .insert(persona_id.to_string(), now + duration.as_secs());
-                self.rest_baseline
-                    .insert(persona_id.to_string(), (metrics.visits, metrics.blocked));
-            }
         }
-        Some(policy.action)
+        let load = |key: &str| {
+            self.persona_proxies
+                .iter()
+                .filter(|(id, pinned)| id.as_str() != persona_id && pinned.as_str() == key)
+                .count()
+        };
+        let (key, proxy) = keyed
+            .iter()
+            .filter(|(key, _)| !self.is_proxy_benched(key, now))
+            .min_by_key(|(key, _)| load(key))?;
+        let (key, proxy) = (key.clone(), (*proxy).clone());
+        self.persona_proxies.insert(persona_id.to_string(), key);
+        Some(proxy)
     }
 
     /// Converts into the pure rotation-state shape.
@@ -240,6 +367,9 @@ pub struct OrchestratedSession {
     pub persona: PersonaRecord,
     /// The domain the session was launched for, when any.
     pub domain: Option<String>,
+    /// The proxy this session's browser goes through when the
+    /// orchestrator has a proxy list ([`Orchestrator::set_proxies`]).
+    pub proxy: Option<ProxyConfig>,
     orchestrator: Arc<OrchestratorInner>,
     /// Browser restarts so far (see [`OrchestratedSession::ensure_healthy`]).
     restarts: u32,
@@ -259,20 +389,27 @@ impl OrchestratedSession {
             browser,
             persona,
             domain,
+            proxy,
             orchestrator,
             restarts,
             mut metrics,
             browser_uses,
             _permit,
         } = self;
+        let proxy_key = proxy.as_ref().map(proxy_key);
         orchestrator
-            .release_browser(&persona.id, browser, browser_uses)
+            .release_browser(&persona.id, proxy_key.clone(), browser, browser_uses)
             .await;
         metrics.sessions = 1;
         metrics.restarts = u64::from(restarts);
         metrics.last_used = Some(now_seconds());
         orchestrator
-            .record_use(&persona.id, domain.as_deref(), &metrics)
+            .record_use(
+                &persona.id,
+                domain.as_deref(),
+                proxy_key.as_deref(),
+                &metrics,
+            )
             .await?;
         Ok(())
     }
@@ -307,6 +444,9 @@ impl OrchestratedSession {
     pub async fn restart(&mut self) -> Result<()> {
         let mut options = self.orchestrator.options.base_options.clone();
         options.persona = Some(self.persona.clone());
+        if let Some(proxy) = &self.proxy {
+            options.proxy = Some(proxy.clone());
+        }
         let fresh = crate::driver::launch_with_juggler(&options)
             .await
             .map_err(crate::driver::core_error)?;
@@ -364,6 +504,10 @@ struct OrchestratorInner {
     idle: tokio::sync::Mutex<Vec<IdleBrowser>>,
     /// Benches personas with a high block rate.
     retirement: std::sync::Mutex<Option<RetirementPolicy>>,
+    /// Proxies personas are pinned to (empty = `base_options.proxy`).
+    proxies: std::sync::Mutex<Vec<ProxyConfig>>,
+    /// Benches proxies with a high block rate.
+    proxy_retirement: std::sync::Mutex<Option<RetirementPolicy>>,
 }
 
 /// Pool of persona-driven browser sessions.
@@ -412,6 +556,8 @@ impl Orchestrator {
                 browser_pool,
                 idle: tokio::sync::Mutex::new(Vec::new()),
                 retirement: std::sync::Mutex::new(None),
+                proxies: std::sync::Mutex::new(Vec::new()),
+                proxy_retirement: std::sync::Mutex::new(None),
             }),
         })
     }
@@ -471,6 +617,85 @@ impl Orchestrator {
         persist_bookkeeping(&self.inner.store, &snapshot).await
     }
 
+    /// Pins every persona to one proxy from `proxies` (an empty list goes
+    /// back to `base_options.proxy` for everyone).
+    ///
+    /// A persona keeps its proxy across sessions and runs (the pin is
+    /// persisted with the rotation state); new personas go to the proxy
+    /// with the fewest personas. When a persona's proxy is benched (see
+    /// [`Orchestrator::set_proxy_retirement_policy`]) or removed from the
+    /// list, it moves to another one. Launching fails when every proxy is
+    /// benched.
+    pub fn set_proxies(&self, proxies: Vec<ProxyConfig>) {
+        *self.inner.proxies.lock().unwrap() = proxies;
+    }
+
+    /// Like [`Orchestrator::set_proxies`], parsing each entry with
+    /// [`ProxyConfig::parse`]; blank lines and `#` comments are skipped,
+    /// so the contents of a proxy list file can be passed as is.
+    pub fn set_proxy_list(&self, list: &str) -> Result<()> {
+        let proxies = list
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(ProxyConfig::parse)
+            .collect::<Result<Vec<_>>>()?;
+        self.set_proxies(proxies);
+        Ok(())
+    }
+
+    /// Rests or retires proxies whose block rate climbs (`None`, the
+    /// default, turns it off). Visits recorded in a session count for
+    /// both its persona and its proxy.
+    pub fn set_proxy_retirement_policy(&self, policy: Option<RetirementPolicy>) {
+        *self.inner.proxy_retirement.lock().unwrap() = policy;
+    }
+
+    /// Persona id → proxy key (see [`proxy_key`]) of every pinned persona.
+    pub async fn proxy_assignments(&self) -> BTreeMap<String, String> {
+        self.inner.bookkeeping.lock().await.persona_proxies.clone()
+    }
+
+    /// Persisted metrics per proxy key.
+    pub async fn proxy_metrics(&self) -> BTreeMap<String, crate::metrics::PersonaMetrics> {
+        self.inner.bookkeeping.lock().await.proxy_metrics.clone()
+    }
+
+    /// Proxies retired for good (keys).
+    pub async fn retired_proxies(&self) -> Vec<String> {
+        let bookkeeping = self.inner.bookkeeping.lock().await;
+        bookkeeping.proxies_retired.iter().cloned().collect()
+    }
+
+    /// Proxies resting now, with the Unix time (seconds) they come back.
+    pub async fn resting_proxies(&self) -> BTreeMap<String, u64> {
+        let now = now_seconds();
+        let bookkeeping = self.inner.bookkeeping.lock().await;
+        bookkeeping
+            .proxies_resting
+            .iter()
+            .filter(|(_, until)| **until > now)
+            .map(|(key, until)| (key.clone(), *until))
+            .collect()
+    }
+
+    /// Puts a retired or resting proxy (by key) back into rotation; its
+    /// block rate is judged afresh from now on.
+    pub async fn reinstate_proxy(&self, key: &str) -> Result<()> {
+        let mut bookkeeping = self.inner.bookkeeping.lock().await;
+        bookkeeping.proxies_retired.remove(key);
+        bookkeeping.proxies_resting.remove(key);
+        if let Some(metrics) = bookkeeping.proxy_metrics.get(key) {
+            let baseline = (metrics.visits, metrics.blocked);
+            bookkeeping
+                .proxy_rest_baseline
+                .insert(key.to_string(), baseline);
+        }
+        let snapshot = bookkeeping.clone();
+        drop(bookkeeping);
+        persist_bookkeeping(&self.inner.store, &snapshot).await
+    }
+
     /// Number of idle browsers waiting in the pool.
     pub async fn idle_browsers(&self) -> usize {
         self.inner.idle.lock().await.len()
@@ -520,11 +745,17 @@ impl Orchestrator {
             .await
             .map_err(|e| CamoufoxError::Juggler(format!("orchestrator closed: {e}")))?;
         let persona = self.inner.select_persona(domain).await?;
-        let (browser, browser_uses) = match self.inner.take_idle(&persona.id).await {
+        let proxy = self.inner.proxy_for(&persona.id).await?;
+        let key = proxy.as_ref().map(proxy_key);
+        let (browser, browser_uses) = match self.inner.take_idle(&persona.id, key.as_deref()).await
+        {
             Some((browser, uses)) => (browser, uses + 1),
             None => {
                 let mut options = self.inner.options.base_options.clone();
                 options.persona = Some(persona.clone());
+                if let Some(proxy) = &proxy {
+                    options.proxy = Some(proxy.clone());
+                }
                 let browser = crate::driver::launch_with_juggler(&options)
                     .await
                     .map_err(crate::driver::core_error)?;
@@ -535,6 +766,7 @@ impl Orchestrator {
             browser,
             persona,
             domain: domain.map(str::to_string),
+            proxy,
             orchestrator: self.inner.clone(),
             restarts: 0,
             metrics: Default::default(),
@@ -547,14 +779,20 @@ impl Orchestrator {
 impl OrchestratorInner {
     /// Takes a healthy idle browser of `persona_id` out of the pool,
     /// closing expired or unhealthy ones on the way.
-    async fn take_idle(&self, persona_id: &str) -> Option<(crate::browser::JugglerBrowser, u32)> {
+    async fn take_idle(
+        &self,
+        persona_id: &str,
+        proxy: Option<&str>,
+    ) -> Option<(crate::browser::JugglerBrowser, u32)> {
         let pool = self.browser_pool.as_ref()?;
         let (expired, candidate) = {
             let mut idle = self.idle.lock().await;
             let expired = drain_expired(&mut idle, pool.idle_timeout);
             let candidate = idle
                 .iter()
-                .rposition(|entry| entry.persona_id == persona_id)
+                .rposition(|entry| {
+                    entry.persona_id == persona_id && entry.proxy.as_deref() == proxy
+                })
                 .map(|index| idle.remove(index));
             (expired, candidate)
         };
@@ -585,6 +823,7 @@ impl OrchestratorInner {
     async fn release_browser(
         &self,
         persona_id: &str,
+        proxy: Option<String>,
         mut browser: crate::browser::JugglerBrowser,
         uses: u32,
     ) {
@@ -606,6 +845,7 @@ impl OrchestratorInner {
             let mut idle = self.idle.lock().await;
             idle.push(IdleBrowser {
                 persona_id: persona_id.to_string(),
+                proxy,
                 browser,
                 uses,
                 since: std::time::Instant::now(),
@@ -619,6 +859,29 @@ impl OrchestratorInner {
         for mut entry in evicted {
             let _ = entry.browser.close().await;
         }
+    }
+
+    /// The proxy `persona_id` runs through (`None` without a proxy list),
+    /// persisting a new pin when it changes.
+    async fn proxy_for(&self, persona_id: &str) -> Result<Option<ProxyConfig>> {
+        let proxies = self.proxies.lock().unwrap().clone();
+        if proxies.is_empty() {
+            return Ok(None);
+        }
+        let mut bookkeeping = self.bookkeeping.lock().await;
+        let before = bookkeeping.persona_proxies.get(persona_id).cloned();
+        let proxy = bookkeeping
+            .assign_proxy(persona_id, &proxies, now_seconds())
+            .ok_or_else(|| {
+                CamoufoxError::Juggler("every proxy in the list is retired or resting".into())
+            })?;
+        if bookkeeping.persona_proxies.get(persona_id) != before.as_ref() {
+            tracing::info!(persona = persona_id, proxy = %proxy_key(&proxy), "pinned persona to proxy");
+            let snapshot = bookkeeping.clone();
+            drop(bookkeeping);
+            persist_bookkeeping(&self.store, &snapshot).await?;
+        }
+        Ok(Some(proxy))
     }
 
     /// Applies the rotation policy and returns the persona to run as,
@@ -709,9 +972,25 @@ impl OrchestratorInner {
         &self,
         persona_id: &str,
         domain: Option<&str>,
+        proxy: Option<&str>,
         metrics: &crate::metrics::PersonaMetrics,
     ) -> Result<()> {
         let mut bookkeeping = self.bookkeeping.lock().await;
+        if let Some(key) = proxy {
+            bookkeeping
+                .proxy_metrics
+                .entry(key.to_string())
+                .or_default()
+                .merge(metrics);
+            let policy = *self.proxy_retirement.lock().unwrap();
+            if let Some(policy) = policy {
+                if let Some(action) =
+                    bookkeeping.apply_proxy_retirement(key, &policy, now_seconds())
+                {
+                    tracing::info!(proxy = key, ?action, "benching proxy: block rate too high");
+                }
+            }
+        }
         *bookkeeping.uses.entry(persona_id.to_string()).or_insert(0) += 1;
         bookkeeping
             .metrics
@@ -794,6 +1073,11 @@ async fn load_bookkeeping(store: &PersonaStore) -> Result<RotationBookkeeping> {
         retired: field(&record, "retired"),
         resting: field(&record, "resting"),
         rest_baseline: field(&record, "rest_baseline"),
+        persona_proxies: field(&record, "persona_proxies"),
+        proxy_metrics: field(&record, "proxy_metrics"),
+        proxies_retired: field(&record, "proxies_retired"),
+        proxies_resting: field(&record, "proxies_resting"),
+        proxy_rest_baseline: field(&record, "proxy_rest_baseline"),
     })
 }
 
@@ -831,6 +1115,26 @@ async fn persist_bookkeeping(
         "rest_baseline".into(),
         serde_json::to_value(&bookkeeping.rest_baseline)?,
     );
+    record.metadata.insert(
+        "persona_proxies".into(),
+        serde_json::to_value(&bookkeeping.persona_proxies)?,
+    );
+    record.metadata.insert(
+        "proxy_metrics".into(),
+        serde_json::to_value(&bookkeeping.proxy_metrics)?,
+    );
+    record.metadata.insert(
+        "proxies_retired".into(),
+        serde_json::to_value(&bookkeeping.proxies_retired)?,
+    );
+    record.metadata.insert(
+        "proxies_resting".into(),
+        serde_json::to_value(&bookkeeping.proxies_resting)?,
+    );
+    record.metadata.insert(
+        "proxy_rest_baseline".into(),
+        serde_json::to_value(&bookkeeping.proxy_rest_baseline)?,
+    );
     store.save(&record).await
 }
 
@@ -862,7 +1166,7 @@ mod tests {
         // bookkeeping record into the same store.
         let first = inner.select_persona(None).await.unwrap();
         inner
-            .record_use(&first.id, None, &Default::default())
+            .record_use(&first.id, None, None, &Default::default())
             .await
             .unwrap();
         assert!(inner
@@ -901,7 +1205,7 @@ mod tests {
         );
         assert_eq!(pooled.idle_browsers().await, 0);
         // Nothing pooled yet: no reuse for any persona.
-        assert!(pooled.inner.take_idle("p1").await.is_none());
+        assert!(pooled.inner.take_idle("p1", None).await.is_none());
         pooled.close_idle().await;
     }
 
@@ -1018,7 +1322,10 @@ mod tests {
         let mut session = crate::metrics::PersonaMetrics::default();
         session.record(crate::metrics::VisitOutcome::Blocked);
         session.record(crate::metrics::VisitOutcome::Blocked);
-        inner.record_use(&first.id, None, &session).await.unwrap();
+        inner
+            .record_use(&first.id, None, None, &session)
+            .await
+            .unwrap();
         assert_eq!(orchestrator.retired().await, vec![first.id.clone()]);
 
         // The retired persona is skipped: a new one is generated.
@@ -1051,13 +1358,119 @@ mod tests {
         };
         session.record(crate::metrics::VisitOutcome::Blocked);
         session.record(crate::metrics::VisitOutcome::Ok);
-        inner.record_use(&persona.id, None, &session).await.unwrap();
-        inner.record_use(&persona.id, None, &session).await.unwrap();
+        inner
+            .record_use(&persona.id, None, None, &session)
+            .await
+            .unwrap();
+        inner
+            .record_use(&persona.id, None, None, &session)
+            .await
+            .unwrap();
 
         let reloaded = Orchestrator::new(options).await.unwrap();
         let metrics = reloaded.metrics_for(&persona.id).await.unwrap();
         assert_eq!(metrics.sessions, 2);
         assert_eq!(metrics.visits, 4);
         assert_eq!(metrics.block_rate(), 0.5);
+    }
+
+    fn proxies(list: &[&str]) -> Vec<ProxyConfig> {
+        list.iter()
+            .map(|p| ProxyConfig::parse(p).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn proxy_key_hides_the_password() {
+        let proxy = ProxyConfig::parse("http://alice:secret@1.2.3.4:8080").unwrap();
+        assert_eq!(proxy_key(&proxy), "alice@http://1.2.3.4:8080");
+        let proxy = ProxyConfig::parse("socks5://5.6.7.8:1080").unwrap();
+        assert_eq!(proxy_key(&proxy), "socks5://5.6.7.8:1080");
+    }
+
+    #[test]
+    fn proxies_are_spread_pinned_and_moved_off_benched_ones() {
+        let list = proxies(&["http://a.test:1", "http://b.test:2"]);
+        let mut bookkeeping = RotationBookkeeping::default();
+        let p1 = bookkeeping.assign_proxy("p1", &list, 0).unwrap();
+        let p2 = bookkeeping.assign_proxy("p2", &list, 0).unwrap();
+        assert_ne!(proxy_key(&p1), proxy_key(&p2), "spread evenly");
+        // Sticky.
+        assert_eq!(bookkeeping.assign_proxy("p1", &list, 0), Some(p1.clone()));
+
+        // Bench p1's proxy: p1 moves to the other one.
+        let key = proxy_key(&p1);
+        let mut metrics = crate::metrics::PersonaMetrics::default();
+        metrics.record(crate::metrics::VisitOutcome::Blocked);
+        bookkeeping.proxy_metrics.insert(key.clone(), metrics);
+        let rest = RetirementPolicy {
+            max_block_rate: 0.5,
+            min_visits: 1,
+            action: RetireAction::Rest(std::time::Duration::from_secs(60)),
+        };
+        assert!(bookkeeping
+            .apply_proxy_retirement(&key, &rest, 100)
+            .is_some());
+        assert!(bookkeeping.is_proxy_benched(&key, 120));
+        let moved = bookkeeping.assign_proxy("p1", &list, 120).unwrap();
+        assert_eq!(moved, p2);
+        assert_eq!(bookkeeping.persona_proxies["p1"], proxy_key(&p2));
+
+        // Everything benched: no proxy.
+        bookkeeping.proxies_retired.insert(proxy_key(&p2));
+        assert_eq!(bookkeeping.assign_proxy("p3", &list, 120), None);
+        // The rest ends: the first proxy is usable again.
+        assert_eq!(bookkeeping.assign_proxy("p3", &list, 200), Some(p1));
+    }
+
+    #[tokio::test]
+    async fn proxy_pins_and_metrics_survive_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = format!("sqlite:{}", dir.path().join("p.db").display());
+        let options = OrchestratorOptions {
+            base_options: LaunchOptions::default(),
+            store_spec: spec,
+            policy: RotationPolicy::None,
+            concurrency: 1,
+        };
+        let orchestrator = Orchestrator::new(options.clone()).await.unwrap();
+        orchestrator
+            .set_proxy_list("# exits\nhttp://u:pw@a.test:1\n\nsocks5://b.test:2\n")
+            .unwrap();
+        orchestrator.set_proxy_retirement_policy(Some(RetirementPolicy {
+            max_block_rate: 0.5,
+            min_visits: 1,
+            action: RetireAction::Retire,
+        }));
+        let inner = &orchestrator.inner;
+        let persona = inner.select_persona(None).await.unwrap();
+        let proxy = inner.proxy_for(&persona.id).await.unwrap().unwrap();
+        let key = proxy_key(&proxy);
+        let mut session = crate::metrics::PersonaMetrics::default();
+        session.record(crate::metrics::VisitOutcome::Blocked);
+        inner
+            .record_use(&persona.id, None, Some(&key), &session)
+            .await
+            .unwrap();
+        assert_eq!(orchestrator.retired_proxies().await, vec![key.clone()]);
+        // The persona itself has no retirement policy and stays in rotation.
+        assert!(orchestrator.retired().await.is_empty());
+
+        let reloaded = Orchestrator::new(options).await.unwrap();
+        assert_eq!(reloaded.proxy_assignments().await[&persona.id], key);
+        assert_eq!(reloaded.proxy_metrics().await[&key].blocked, 1);
+        assert_eq!(reloaded.retired_proxies().await, vec![key.clone()]);
+        reloaded
+            .set_proxy_list("http://u:pw@a.test:1\nsocks5://b.test:2")
+            .unwrap();
+        let moved = reloaded
+            .inner
+            .proxy_for(&persona.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(proxy_key(&moved), key);
+        reloaded.reinstate_proxy(&key).await.unwrap();
+        assert!(reloaded.retired_proxies().await.is_empty());
     }
 }

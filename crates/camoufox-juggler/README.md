@@ -507,6 +507,38 @@ session.close().await?;          // back to the pool instead of closed
 orchestrator.close_idle().await; // shut the pooled browsers down
 ```
 
+### Per-persona proxies
+
+Give the orchestrator a proxy list and every persona is pinned to one
+proxy: new personas go to the proxy with the fewest personas, and a persona
+keeps its proxy across sessions and runs (the pin is stored with the
+rotation state). Proxies collect metrics like personas and can be benched
+by their own retirement policy; a persona whose proxy is benched moves to
+another one.
+
+```rust
+use camoufox_juggler::orchestrator::{proxy_key, RetireAction, RetirementPolicy};
+
+orchestrator.set_proxy_list(&std::fs::read_to_string("proxies.txt")?)?;
+orchestrator.set_proxy_retirement_policy(Some(RetirementPolicy {
+    max_block_rate: 0.5,
+    min_visits: 10,
+    action: RetireAction::Rest(Duration::from_secs(3600)),
+}));
+
+let mut session = orchestrator.launch_for_domain("shop.example").await?;
+println!("via {:?}", session.proxy.as_ref().map(proxy_key));
+// … session.record(outcome) counts for the persona and its proxy …
+session.close().await?;
+
+println!("{:?}", orchestrator.proxy_assignments().await); // persona -> proxy
+println!("{:?}", orchestrator.resting_proxies().await);
+orchestrator.reinstate_proxy("http://203.0.113.10:8000").await?;
+```
+
+Proxies are stored by `proxy_key`: `scheme://host:port`, with `user@` in
+front when there is a username. Passwords are never written to the store.
+
 ## Per-persona metrics
 
 ```rust

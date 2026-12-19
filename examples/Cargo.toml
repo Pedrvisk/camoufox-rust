@@ -81,6 +81,10 @@ name = "persona_metrics"
 path = "persona_metrics.rs"
 
 [[example]]
+name = "persona_proxies"
+path = "persona_proxies.rs"
+
+[[example]]
 name = "popups_dialogs"
 path = "popups_dialogs.rs"
 

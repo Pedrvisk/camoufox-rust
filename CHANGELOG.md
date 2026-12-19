@@ -127,6 +127,14 @@ workspace.
   (`SendMessageToWorker`), `SetEmulatedMedia`, `SetZoom`,
   `SetTouchOverride`, `ClearCache`, `SetCacheDisabled` and
   `SetPageCacheDisabled`. The crate no longer sends any untyped command.
+- Per-persona proxies: `Orchestrator::set_proxies` / `set_proxy_list` pin
+  each persona to one proxy (least used first, kept across runs);
+  `set_proxy_retirement_policy` rests or retires proxies whose block rate
+  climbs, and their personas move to another proxy. Also
+  `proxy_assignments`, `proxy_metrics`, `resting_proxies`,
+  `retired_proxies`, `reinstate_proxy`, `OrchestratedSession::proxy` and
+  `orchestrator::proxy_key` (passwords are never stored). Pooled browsers
+  are reused only with the same proxy. New example `persona_proxies`.
 - Video recording: `JugglerPage::record_video(path, VideoOptions)` returns a
   `VideoRecording`; `stop()` closes the file and returns a `VideoSummary`
   (frames, captured frames, duration, size). `.avi` is written natively
@@ -152,6 +160,8 @@ workspace.
   workspace member); run them with `cargo run --example <name>`.
 - `camoufox persona list` no longer shows the orchestrator's internal
   bookkeeping record.
+- `RotationBookkeeping` gained `persona_proxies`, `proxy_metrics`,
+  `proxies_retired`, `proxies_resting` and `proxy_rest_baseline`.
 - `RotationBookkeeping` gained `retired`, `resting` and `rest_baseline`
   fields; code building it with a struct literal needs
   `..Default::default()`.
