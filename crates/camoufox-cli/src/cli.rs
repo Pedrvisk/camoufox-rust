@@ -10,6 +10,7 @@ use camoufox::launch::launch;
 use camoufox_core::error::Result;
 use camoufox_core::os::SupportedOs;
 use camoufox_core::persona::{PersonaCookie, PersonaLocalStorage, SessionSnapshot};
+use camoufox_juggler::orchestrator::{RotationBookkeeping, BOOKKEEPING_PERSONA_ID};
 use camoufox_store::{open as open_store, PersonaStore, SessionPersistence};
 
 #[derive(Parser)]
@@ -184,12 +185,34 @@ enum PersonaAction {
         #[arg(long, default_value = "file")]
         store: String,
     },
+    /// Show per-persona metrics (visits, block rate, challenges,
+    /// restarts) and which personas are retired or resting.
+    Metrics {
+        /// Persona store spec.
+        #[arg(long, default_value = "file")]
+        store: String,
+        /// Print JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+        /// Sort by: block-rate, visits, last-used or id.
+        #[arg(long, default_value = "block-rate")]
+        sort: MetricsSort,
+    },
     /// Show the default store spec and where it resolves to.
     Where {
         /// Persona store spec.
         #[arg(long, default_value = "file")]
         store: String,
     },
+}
+
+/// Sort order of `camoufox persona metrics`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum MetricsSort {
+    BlockRate,
+    Visits,
+    LastUsed,
+    Id,
 }
 
 pub fn main() {
@@ -597,7 +620,12 @@ async fn persona_command(action: PersonaAction) -> Result<()> {
         }
         PersonaAction::List { store } => {
             let store_handle = PersonaStore::new(open_store(&store).await?);
-            let summaries = store_handle.list().await?;
+            let summaries: Vec<_> = store_handle
+                .list()
+                .await?
+                .into_iter()
+                .filter(|summary| summary.id != BOOKKEEPING_PERSONA_ID)
+                .collect();
             if summaries.is_empty() {
                 println!("no personas stored (spec: {store})");
                 return Ok(());
@@ -629,6 +657,25 @@ async fn persona_command(action: PersonaAction) -> Result<()> {
                 println!("persona '{id}' deleted");
             } else {
                 println!("persona '{id}' not found");
+            }
+            Ok(())
+        }
+        PersonaAction::Metrics { store, json, sort } => {
+            let store_handle = PersonaStore::new(open_store(&store).await?);
+            let bookkeeping = RotationBookkeeping::load(&store_handle).await?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or_default();
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&metrics_json(&bookkeeping, now))?
+                );
+            } else if bookkeeping.metrics.is_empty() {
+                println!("no metrics recorded yet (spec: {store}); they are written when orchestrated sessions close");
+            } else {
+                print!("{}", metrics_table(&bookkeeping, now, sort));
             }
             Ok(())
         }
@@ -821,6 +868,98 @@ fn parse_proxy_server(
 }
 
 /// Minimal unix timestamp → `YYYY-MM-DD` renderer (no chrono dependency).
+/// A persona's rotation status at `now`.
+fn persona_status(bookkeeping: &RotationBookkeeping, id: &str, now: u64) -> String {
+    if bookkeeping.retired.contains(id) {
+        "retired".into()
+    } else {
+        match bookkeeping.resting.get(id) {
+            Some(until) if *until > now => format!("resting until {}", chrono_less_time(*until)),
+            _ => "active".into(),
+        }
+    }
+}
+
+fn sorted_metrics(
+    bookkeeping: &RotationBookkeeping,
+    sort: MetricsSort,
+) -> Vec<(&String, &camoufox_juggler::PersonaMetrics)> {
+    let mut rows: Vec<_> = bookkeeping.metrics.iter().collect();
+    match sort {
+        MetricsSort::BlockRate => rows.sort_by(|a, b| {
+            b.1.block_rate()
+                .total_cmp(&a.1.block_rate())
+                .then(b.1.visits.cmp(&a.1.visits))
+        }),
+        MetricsSort::Visits => rows.sort_by_key(|row| std::cmp::Reverse(row.1.visits)),
+        MetricsSort::LastUsed => rows.sort_by_key(|row| std::cmp::Reverse(row.1.last_used)),
+        MetricsSort::Id => {}
+    }
+    rows
+}
+
+/// The `persona metrics` table.
+fn metrics_table(bookkeeping: &RotationBookkeeping, now: u64, sort: MetricsSort) -> String {
+    let mut out = format!(
+        "{:<24} {:>8} {:>7} {:>8} {:>10} {:>7} {:>8} {:<10} {}\n",
+        "PERSONA",
+        "SESSIONS",
+        "VISITS",
+        "BLOCKED",
+        "CHALLENGES",
+        "PASSED",
+        "RESTARTS",
+        "LAST USED",
+        "STATUS"
+    );
+    for (id, m) in sorted_metrics(bookkeeping, sort) {
+        out.push_str(&format!(
+            "{:<24} {:>8} {:>7} {:>7.0}% {:>10} {:>6.0}% {:>8} {:<10} {}\n",
+            id,
+            m.sessions,
+            m.visits,
+            m.block_rate() * 100.0,
+            m.challenges,
+            m.challenge_pass_rate() * 100.0,
+            m.restarts,
+            m.last_used.map(chrono_less).unwrap_or_else(|| "-".into()),
+            persona_status(bookkeeping, id, now),
+        ));
+    }
+    out
+}
+
+/// The `persona metrics --json` document.
+fn metrics_json(bookkeeping: &RotationBookkeeping, now: u64) -> serde_json::Value {
+    let personas: serde_json::Map<String, serde_json::Value> = bookkeeping
+        .metrics
+        .iter()
+        .map(|(id, m)| {
+            let mut value = serde_json::to_value(m).unwrap_or_default();
+            value["block_rate"] = serde_json::json!(m.block_rate());
+            value["challenge_pass_rate"] = serde_json::json!(m.challenge_pass_rate());
+            value["status"] = serde_json::json!(persona_status(bookkeeping, id, now));
+            (id.clone(), value)
+        })
+        .collect();
+    serde_json::json!({
+        "personas": personas,
+        "retired": bookkeeping.retired,
+        "resting": bookkeeping.resting.iter().filter(|(_, until)| **until > now).collect::<std::collections::BTreeMap<_, _>>(),
+    })
+}
+
+/// `YYYY-MM-DD HH:MM` (UTC).
+fn chrono_less_time(seconds: u64) -> String {
+    let minutes = (seconds % 86400) / 60;
+    format!(
+        "{} {:02}:{:02} UTC",
+        chrono_less(seconds),
+        minutes / 60,
+        minutes % 60
+    )
+}
+
 fn chrono_less(seconds: u64) -> String {
     let days = (seconds / 86400) as i64;
     let z = days + 719_468;
@@ -884,6 +1023,50 @@ mod tests {
         assert!(proxy.username.is_none());
 
         assert!(parse_proxy_server("ftp://host:21", None, None).is_err());
+    }
+
+    #[test]
+    fn metrics_table_and_json() {
+        use camoufox_juggler::metrics::VisitOutcome;
+        let mut bookkeeping = RotationBookkeeping::default();
+        let mut good = camoufox_juggler::PersonaMetrics {
+            sessions: 2,
+            last_used: Some(86_400),
+            ..Default::default()
+        };
+        good.record(VisitOutcome::Ok);
+        let mut bad = camoufox_juggler::PersonaMetrics::default();
+        bad.record(VisitOutcome::Blocked);
+        bad.record(VisitOutcome::Ok);
+        bookkeeping.metrics.insert("good".into(), good);
+        bookkeeping.metrics.insert("bad".into(), bad);
+        bookkeeping
+            .metrics
+            .insert("tired".into(), Default::default());
+        bookkeeping.retired.insert("bad".into());
+        bookkeeping.resting.insert("tired".into(), 7_200);
+
+        let table = metrics_table(&bookkeeping, 0, MetricsSort::BlockRate);
+        let lines: Vec<&str> = table.lines().collect();
+        assert!(lines[0].starts_with("PERSONA"));
+        assert!(
+            lines[1].starts_with("bad")
+                && lines[1].contains("50%")
+                && lines[1].ends_with("retired")
+        );
+        assert!(table.contains("1970-01-02"));
+        assert!(table.contains("resting until 1970-01-01 02:00 UTC"));
+
+        let json = metrics_json(&bookkeeping, 0);
+        assert_eq!(json["personas"]["bad"]["block_rate"], 0.5);
+        assert_eq!(json["personas"]["good"]["status"], "active");
+        assert_eq!(json["retired"], serde_json::json!(["bad"]));
+        assert_eq!(json["resting"]["tired"], 7_200);
+        // A rest that is over no longer shows.
+        assert_eq!(
+            metrics_json(&bookkeeping, 10_000)["resting"],
+            serde_json::json!({})
+        );
     }
 
     #[test]

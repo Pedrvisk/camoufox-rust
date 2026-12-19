@@ -167,7 +167,9 @@ pub struct RotationBookkeeping {
     pub rest_baseline: BTreeMap<String, (u64, u64)>,
 }
 
-const BOOKKEEPING_PERSONA_ID: &str = "__rotation_state__";
+/// Id of the store record that holds the orchestrator's bookkeeping (it
+/// is not a real persona; listings should skip it).
+pub const BOOKKEEPING_PERSONA_ID: &str = "__rotation_state__";
 
 impl RotationBookkeeping {
     /// Loads the bookkeeping persisted in a persona store (empty when the
