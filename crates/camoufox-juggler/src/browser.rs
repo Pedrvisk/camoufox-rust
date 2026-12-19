@@ -104,6 +104,9 @@ pub struct JugglerBrowser {
     opened_pages: std::sync::Mutex<Vec<std::sync::Weak<JugglerPage>>>,
     /// Browser contexts created by `new_page` (non-persistent browsers).
     opened_contexts: std::sync::Mutex<Vec<String>>,
+    /// Download behavior set through `set_download_options`, applied to
+    /// every context `new_page` creates afterwards.
+    download_behavior: std::sync::Mutex<Option<DownloadBehavior>>,
 }
 
 impl JugglerBrowser {
@@ -185,6 +188,7 @@ impl JugglerBrowser {
             span: tracing::Span::current(),
             opened_pages: std::sync::Mutex::new(Vec::new()),
             opened_contexts: std::sync::Mutex::new(Vec::new()),
+            download_behavior: std::sync::Mutex::new(None),
         }
     }
 
@@ -253,11 +257,39 @@ impl JugglerBrowser {
     /// Call *before* triggering a download: `SaveToDisk(dir)` writes files
     /// into `dir`; `Cancel` drops them. `None` resets to the browser's
     /// default behavior.
+    ///
+    /// Applies to the default context, to the contexts already opened by
+    /// [`JugglerBrowser::new_page`] and to the ones it opens later
+    /// (Firefox keeps download options per browser context, and a context
+    /// without them reports no download events).
     pub async fn set_download_options(&self, behavior: Option<&DownloadBehavior>) -> Result<()> {
+        *self.download_behavior.lock().unwrap() = behavior.cloned();
         self.connection
             .call(
                 None,
                 &download::download_options(None, behavior),
+                DEFAULT_COMMAND_TIMEOUT,
+            )
+            .await?;
+        let contexts = self.opened_contexts.lock().unwrap().clone();
+        for context in contexts {
+            self.set_context_download_options(&context, behavior)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Configures downloads for one browser context
+    /// (`Browser.setDownloadOptions` with a `browserContextId`).
+    pub async fn set_context_download_options(
+        &self,
+        browser_context_id: &str,
+        behavior: Option<&DownloadBehavior>,
+    ) -> Result<()> {
+        self.connection
+            .call(
+                None,
+                &download::download_options(Some(browser_context_id), behavior),
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -493,6 +525,11 @@ impl JugglerBrowser {
                 .lock()
                 .unwrap()
                 .push(context.browser_context_id.clone());
+            let behavior = self.download_behavior.lock().unwrap().clone();
+            if behavior.is_some() {
+                self.set_context_download_options(&context.browser_context_id, behavior.as_ref())
+                    .await?;
+            }
             Some(context.browser_context_id)
         };
 

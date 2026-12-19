@@ -72,6 +72,10 @@ workspace.
 
 ### Fixed
 
+- `JugglerBrowser::set_download_options` now also applies to the browser
+  contexts `new_page` creates; before, pages of a non-persistent browser
+  produced no download events. New `set_context_download_options` for a
+  single context.
 - `cloudflare::solve` is `Send` again (it held a `thread_rng` across
   awaits), so it can run inside `tokio::spawn`.
 - Keyboard input never reached the page: key events were sent as
