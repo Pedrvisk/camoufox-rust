@@ -3,6 +3,20 @@
 All notable changes to camoufox-rust. Versions apply to every crate in the
 workspace.
 
+## [Unreleased]
+
+### Added
+
+- Drag & drop: `JugglerPage::drag_and_drop` / `drag_and_drop_with` and
+  `Locator::drag_to` fire the HTML5 drag events (`dragstart`, `dragover`,
+  `drop`, `dragend`) through Juggler's native drag session.
+- HTTP authentication: `set_http_credentials` on `JugglerPage` and
+  `JugglerBrowser` (`Browser.setHTTPCredentials`), with `HttpCredentials`
+  optionally scoped to one origin.
+- Online/offline emulation: `set_offline` and `set_online_override` on
+  `JugglerPage` and `JugglerBrowser` (`Browser.setOnlineOverride`).
+- Typed protocol commands `SetHttpCredentials` and `SetOnlineOverride`.
+
 ## [0.10.0] - 2026-12-19
 
 This release follows the December 2026 code review: bug fixes, robustness

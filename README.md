@@ -316,6 +316,10 @@ page.wheel(320.0, 240.0, 0.0, -600.0).await?; // scroll up
 // Touch
 page.tap(320.0, 240.0).await?;
 page.touch_event(TouchEventType::Start, &[TouchPoint { x: 100.0, y: 100.0 }]).await?;
+
+// Drag & drop (fires dragstart / dragover / drop / dragend)
+page.drag_and_drop((100.0, 100.0), (400.0, 300.0)).await?;
+page.locator("#card").drag_to(&page.locator("#done-column")).await?;
 ```
 
 ### Downloads
@@ -440,6 +444,32 @@ page.emulate_media(
 page.emulate_media(&EmulatedMedia::reset()).await?;
 page.set_touch_override(None).await?;
 ```
+
+### Online/offline & HTTP authentication
+
+```rust
+use camoufox_juggler::{HttpCredentials, OnlineOverride};
+
+// Cut the network for the page's context (navigator.onLine === false,
+// requests fail), then bring it back.
+page.set_offline(true).await?;
+page.set_offline(false).await?;
+// Or force a state explicitly; None restores the real one.
+page.set_online_override(Some(OnlineOverride::Online)).await?;
+
+// Answer HTTP basic/digest auth challenges, optionally for one origin.
+page.set_http_credentials(Some(&[
+    HttpCredentials::new("user", "pass").for_origin("https://intranet.example"),
+])).await?;
+page.set_http_credentials(None).await?; // stop answering
+
+// The same calls exist on the browser for any context:
+browser.set_offline(None, true).await?;
+browser.set_http_credentials(None, Some(&[HttpCredentials::new("u", "p")])).await?;
+```
+
+These settings apply to the whole browser context, so pages sharing a
+context share them.
 
 ### Selectors (auto-waiting locators)
 
@@ -860,12 +890,17 @@ Implemented in this release:
 39. **Examples & releases** — runnable programs in
     `crates/camoufox-juggler/examples`, prebuilt CLI binaries for Linux,
     macOS and Windows on every GitHub Release
+40. **Drag & drop** — `page.drag_and_drop(from, to)` and
+    `locator.drag_to(&target)` fire real HTML5 drag events through
+    Juggler's native drag session (`Page.dispatchMouseEvent`, which drives
+    `dispatchDragEvent` in the content process)
+41. **HTTP basic auth** — `set_http_credentials` on pages and browsers
+    (`Browser.setHTTPCredentials`), optionally scoped to one origin
+42. **Online/offline emulation** — `set_offline` / `set_online_override`
+    (`Browser.setOnlineOverride`)
 
 Ideas for future releases:
 
-- Drag & drop dispatch (`Page.dispatchDragEvent`)
-- HTTP basic auth credentials (`Browser.setHTTPCredentials`)
-- Online/offline emulation (`Browser.setOnlineOverride`)
 - Typed structs for the remaining protocol commands (input dispatch,
   screencast, permissions, downloads)
 - Retire or rest personas automatically when their block rate climbs
