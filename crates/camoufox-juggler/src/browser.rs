@@ -16,7 +16,7 @@ use crate::connection::{Connection, DEFAULT_COMMAND_TIMEOUT};
 use crate::download::{self, DownloadBehavior, DownloadEvent, DownloadEvents};
 use crate::error::{JugglerError, Result};
 use crate::page::JugglerPage;
-use crate::protocol::commands::OnlineOverride;
+use crate::protocol::commands::{HttpCredentials, OnlineOverride};
 use crate::protocol::{self, commands};
 
 type DownloadSubscribers =
@@ -316,6 +316,29 @@ impl JugglerBrowser {
         let command = commands::SetContextExtraHttpHeaders {
             browser_context_id: browser_context_id.map(str::to_string),
             headers: commands::HttpHeader::from_pairs(headers),
+        };
+        self.connection
+            .call(None, &command, DEFAULT_COMMAND_TIMEOUT)
+            .await?;
+        Ok(())
+    }
+
+    /// Answers HTTP authentication challenges (basic/digest) in a browser
+    /// context with these credentials (`Browser.setHTTPCredentials`).
+    ///
+    /// Replaces the previous credentials; `None` (or an empty slice)
+    /// stops answering, so the page sees the 401. Proxy authentication is
+    /// configured separately through the launch proxy.
+    pub async fn set_http_credentials(
+        &self,
+        browser_context_id: Option<&str>,
+        credentials: Option<&[HttpCredentials]>,
+    ) -> Result<()> {
+        let command = commands::SetHttpCredentials {
+            browser_context_id: browser_context_id.map(str::to_string),
+            credentials: credentials
+                .filter(|list| !list.is_empty())
+                .map(<[HttpCredentials]>::to_vec),
         };
         self.connection
             .call(None, &command, DEFAULT_COMMAND_TIMEOUT)

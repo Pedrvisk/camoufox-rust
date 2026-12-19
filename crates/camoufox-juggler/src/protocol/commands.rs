@@ -245,6 +245,49 @@ command!(
     Empty
 );
 
+/// Credentials answered to HTTP authentication challenges
+/// (`HTTPCredentials` in the protocol).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HttpCredentials {
+    /// User name.
+    pub username: String,
+    /// Password.
+    pub password: String,
+    /// Only answer challenges from this origin (`https://host:port`);
+    /// `None` answers any origin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
+impl HttpCredentials {
+    /// Credentials sent to any origin that asks.
+    pub fn new(username: impl Into<String>, password: impl Into<String>) -> Self {
+        Self {
+            username: username.into(),
+            password: password.into(),
+            origin: None,
+        }
+    }
+
+    /// Restricts the credentials to one origin, e.g. `https://example.com`.
+    pub fn for_origin(mut self, origin: impl Into<String>) -> Self {
+        self.origin = Some(origin.into());
+        self
+    }
+}
+
+/// `Browser.setHTTPCredentials`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetHttpCredentials {
+    /// Context (default context when absent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_context_id: Option<String>,
+    /// Credentials to answer with; `None` stops answering challenges.
+    pub credentials: Option<Vec<HttpCredentials>>,
+}
+command!(SetHttpCredentials, "Browser.setHTTPCredentials", Empty);
+
 /// Network state forced by [`SetOnlineOverride`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -546,6 +589,20 @@ mod tests {
             })
             .unwrap(),
             json!({"override": null})
+        );
+        assert_eq!(
+            serde_json::to_value(SetHttpCredentials {
+                browser_context_id: None,
+                credentials: Some(vec![
+                    HttpCredentials::new("u", "p"),
+                    HttpCredentials::new("a", "b").for_origin("https://x.test"),
+                ]),
+            })
+            .unwrap(),
+            json!({"credentials": [
+                {"username": "u", "password": "p"},
+                {"username": "a", "password": "b", "origin": "https://x.test"}
+            ]})
         );
     }
 
