@@ -661,6 +661,13 @@ Firefox ignores credentials in `--proxy-server`. Two native paths make
 No authentication is needed for browser downloads: release discovery and
 downloads hit the public GitHub API (60 requests/hour per IP unauthenticated).
 
+## Releasing
+
+Publishing a GitHub Release whose tag matches the workspace version (for
+example `v0.10.0`) builds the CLI archives and publishes every crate to
+crates.io automatically. Crates already published at that version are
+skipped, so the "Publish to crates.io" workflow can be re-run safely.
+
 ## Build & test
 
 ```bash

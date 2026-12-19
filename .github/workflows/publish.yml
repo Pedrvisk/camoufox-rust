@@ -1,11 +1,16 @@
 name: Publish to crates.io
 
-# Manual only. Publishes every workspace crate in dependency order with
-# `cargo publish --workspace`. Leave "dry_run" on to check packaging
-# without uploading. A real publish needs the CARGO_REGISTRY_TOKEN secret
-# (a crates.io API token with publish rights on the camoufox* crates).
+# Runs automatically when a GitHub Release is published (the release's tag
+# must match the workspace version, e.g. v0.10.0), or by hand. Crates are
+# published one by one in dependency order; a crate whose version is
+# already on crates.io is skipped, so re-running after a partial failure is
+# safe. A manual run is a dry run unless "dry_run" is unchecked. Needs the
+# CARGO_REGISTRY_TOKEN secret (a crates.io API token with publish rights on
+# the camoufox* crates).
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -15,10 +20,18 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Dependency order: each crate only depends on crates listed before it.
+  CRATES: >-
+    camoufox-core camoufox-pkgman camoufox-geoip camoufox-virtdisplay
+    camoufox-webgl camoufox camoufox-store camoufox-juggler camoufox-cli
+
+concurrency:
+  group: publish-crates
+  cancel-in-progress: false
 
 jobs:
   publish:
-    name: cargo publish --workspace
+    name: cargo publish
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,15 +39,51 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Release tag must match the workspace version
+        if: ${{ github.event_name == 'release' }}
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "camoufox") | .version')
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Release tag $TAG does not match workspace version v$version"
+            exit 1
+          fi
+
       - name: Tests must pass first
         run: cargo test --workspace --locked
 
       - name: Dry run
-        if: ${{ inputs.dry_run }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: cargo publish --workspace --locked --dry-run
 
       - name: Publish
-        if: ${{ !inputs.dry_run }}
+        if: ${{ github.event_name == 'release' || !inputs.dry_run }}
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish --workspace --locked
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "camoufox") | .version')
+          ua="camoufox-rust publish workflow (github.com/${GITHUB_REPOSITORY})"
+          published() {
+            [ "$(curl -s -o /dev/null -w '%{http_code}' -A "$ua" \
+              "https://crates.io/api/v1/crates/$1/$version")" = "200" ]
+          }
+          for crate in $CRATES; do
+            for attempt in 1 2 3 4 5; do
+              # Also catches an upload that went through despite an error.
+              if published "$crate"; then
+                echo "$crate $version is on crates.io"
+                break
+              fi
+              if [ "$attempt" = 5 ]; then
+                echo "::error::Failed to publish $crate $version"
+                exit 1
+              fi
+              cargo publish -p "$crate" --locked || {
+                echo "Publishing $crate failed, checking again in $((attempt * 30))s"
+                sleep $((attempt * 30))
+              }
+            done
+          done
