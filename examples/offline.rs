@@ -1,7 +1,7 @@
 //! Cut the network for a page's context and bring it back.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example offline -- https://example.com
+//! cargo run --example offline -- https://example.com
 //! ```
 
 use camoufox::builder::{HeadlessMode, LaunchOptions};

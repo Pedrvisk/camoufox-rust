@@ -1,7 +1,7 @@
 //! Record a page load to a HAR file (open it in browser dev tools).
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example har -- https://example.com session.har
+//! cargo run --example har -- https://example.com session.har
 //! ```
 
 use std::path::PathBuf;

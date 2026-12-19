@@ -1,7 +1,7 @@
 //! Screenshots: full page as PNG, a mobile-sized viewport and dark mode.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example screenshot -- https://example.com
+//! cargo run --example screenshot -- https://example.com
 //! ```
 
 use std::path::Path;

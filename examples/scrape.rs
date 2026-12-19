@@ -1,7 +1,7 @@
 //! Scrape a page with auto-waiting locators.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example scrape -- https://news.ycombinator.com ".titleline > a"
+//! cargo run --example scrape -- https://news.ycombinator.com ".titleline > a"
 //! ```
 
 use camoufox::builder::{HeadlessMode, LaunchOptions};

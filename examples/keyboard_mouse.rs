@@ -1,7 +1,7 @@
 //! Fill a form with real keyboard and mouse input.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example keyboard_mouse
+//! cargo run --example keyboard_mouse
 //! ```
 
 use camoufox::builder::{HeadlessMode, LaunchOptions};

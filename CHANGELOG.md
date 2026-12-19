@@ -87,6 +87,9 @@ workspace.
 
 ### Changed
 
+- The examples moved from `crates/camoufox-juggler/examples` to a
+  top-level `examples/` folder (the unpublished `camoufox-examples`
+  workspace member); run them with `cargo run --example <name>`.
 - `camoufox persona list` no longer shows the orchestrator's internal
   bookkeeping record.
 - `RotationBookkeeping` gained `retired`, `resting` and `rest_baseline`
@@ -136,7 +139,7 @@ work, a friendlier API, a typed protocol layer and operational features
 - Per-persona metrics (`session.record`, `orchestrator.metrics()`).
 - Typed protocol layer: `protocol::commands` with `Connection::call` and
   `protocol::events` with `Event::decode`.
-- Runnable examples in `crates/camoufox-juggler/examples`.
+- Runnable examples in `examples`.
 - Release workflow for CLI binaries (Linux x86_64/arm64, macOS
   arm64/x86_64, Windows) and a manual crates.io publish workflow.
 

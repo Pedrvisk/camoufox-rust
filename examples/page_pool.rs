@@ -1,7 +1,7 @@
 //! Visit many URLs with a few reused pages.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example page_pool -- https://example.com https://example.org https://example.net
+//! cargo run --example page_pool -- https://example.com https://example.org https://example.net
 //! ```
 
 use camoufox::builder::{HeadlessMode, LaunchOptions};

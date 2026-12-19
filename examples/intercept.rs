@@ -1,7 +1,7 @@
 //! Block images and trackers, and answer one URL with a canned response.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example intercept -- https://example.com
+//! cargo run --example intercept -- https://example.com
 //! ```
 
 use std::time::Duration;

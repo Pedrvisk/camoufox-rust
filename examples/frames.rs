@@ -2,7 +2,7 @@
 //! locator scoped to it.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example frames
+//! cargo run --example frames
 //! ```
 
 use camoufox::builder::{HeadlessMode, LaunchOptions};

@@ -1,7 +1,7 @@
 //! Open a page behind HTTP basic auth.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example basic_auth -- https://httpbin.org/basic-auth/user/pass user pass
+//! cargo run --example basic_auth -- https://httpbin.org/basic-auth/user/pass user pass
 //! ```
 
 use camoufox::builder::{HeadlessMode, LaunchOptions};

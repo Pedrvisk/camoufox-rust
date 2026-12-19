@@ -1,0 +1,82 @@
+[package]
+name = "camoufox-examples"
+description = "Runnable examples for camoufox-rust (not published)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Every example is a file in this folder; run one from the repository root
+# with `cargo run --example <name>`.
+
+[dependencies]
+camoufox.workspace = true
+camoufox-core.workspace = true
+camoufox-juggler.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+
+[[example]]
+name = "basic_auth"
+path = "basic_auth.rs"
+
+[[example]]
+name = "browser_pool"
+path = "browser_pool.rs"
+
+[[example]]
+name = "cloudflare"
+path = "cloudflare.rs"
+
+[[example]]
+name = "drag_and_drop"
+path = "drag_and_drop.rs"
+
+[[example]]
+name = "frames"
+path = "frames.rs"
+
+[[example]]
+name = "har"
+path = "har.rs"
+
+[[example]]
+name = "intercept"
+path = "intercept.rs"
+
+[[example]]
+name = "keyboard_mouse"
+path = "keyboard_mouse.rs"
+
+[[example]]
+name = "offline"
+path = "offline.rs"
+
+[[example]]
+name = "orchestrator"
+path = "orchestrator.rs"
+
+[[example]]
+name = "page_pool"
+path = "page_pool.rs"
+
+[[example]]
+name = "persona_metrics"
+path = "persona_metrics.rs"
+
+[[example]]
+name = "proxy"
+path = "proxy.rs"
+
+[[example]]
+name = "scrape"
+path = "scrape.rs"
+
+[[example]]
+name = "screenshot"
+path = "screenshot.rs"
+
+[[example]]
+name = "session_state"
+path = "session_state.rs"

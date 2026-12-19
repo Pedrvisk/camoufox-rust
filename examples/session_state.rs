@@ -2,7 +2,7 @@
 //! another (log in once, reuse the session).
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example session_state -- https://example.com
+//! cargo run --example session_state -- https://example.com
 //! ```
 
 use camoufox::builder::{HeadlessMode, LaunchOptions};

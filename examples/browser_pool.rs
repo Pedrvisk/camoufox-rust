@@ -1,7 +1,7 @@
 //! Reuse whole browsers across orchestrated sessions of the same persona.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example browser_pool
+//! cargo run --example browser_pool
 //! ```
 
 use std::time::{Duration, Instant};

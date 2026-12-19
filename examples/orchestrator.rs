@@ -1,7 +1,7 @@
 //! Run several browsers, one persona per domain, with persistent rotation.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example orchestrator -- example.com example.org
+//! cargo run --example orchestrator -- example.com example.org
 //! ```
 //!
 //! Personas and the rotation state live in a SQLite store, so running the

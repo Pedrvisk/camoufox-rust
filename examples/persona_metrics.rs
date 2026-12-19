@@ -1,7 +1,7 @@
 //! Track how each persona does and bench the ones that get blocked.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example persona_metrics -- shop.example news.example
+//! cargo run --example persona_metrics -- shop.example news.example
 //! camoufox persona metrics --store sqlite   # the same numbers from the CLI
 //! ```
 

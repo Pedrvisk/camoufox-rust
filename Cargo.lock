@@ -345,6 +345,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "camoufox-examples"
+version = "0.10.0"
+dependencies = [
+ "camoufox",
+ "camoufox-core",
+ "camoufox-juggler",
+ "futures-util",
+ "tokio",
+]
+
+[[package]]
 name = "camoufox-geoip"
 version = "0.10.0"
 dependencies = [

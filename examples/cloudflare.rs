@@ -1,7 +1,7 @@
 //! Open a Cloudflare-protected page and get through the challenge.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example cloudflare -- https://protected.example
+//! cargo run --example cloudflare -- https://protected.example
 //! ```
 //!
 //! Headful (or `HeadlessMode::Virtual` on Linux) passes far more often than

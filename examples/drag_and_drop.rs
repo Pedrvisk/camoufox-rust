@@ -1,7 +1,7 @@
 //! Drag a card between two columns with real HTML5 drag events.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example drag_and_drop
+//! cargo run --example drag_and_drop
 //! ```
 
 use camoufox::builder::{HeadlessMode, LaunchOptions};

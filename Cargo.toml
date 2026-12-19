@@ -11,6 +11,7 @@ members = [
     "crates/camoufox-automation",
     "crates/camoufox",
     "crates/camoufox-cli",
+    "examples",
 ]
 
 [workspace.package]

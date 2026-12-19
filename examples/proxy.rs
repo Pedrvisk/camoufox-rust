@@ -1,7 +1,7 @@
 //! Browse through an authenticated proxy and print the exit IP.
 //!
 //! ```bash
-//! cargo run -p camoufox-juggler --example proxy -- "http://user:pass@proxy.example:3128"
+//! cargo run --example proxy -- "http://user:pass@proxy.example:3128"
 //! ```
 //!
 //! `geoip_auto()` looks up the proxy's exit IP and aligns the timezone,
