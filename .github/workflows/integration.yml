@@ -56,4 +56,4 @@ jobs:
         run: cargo run -p camoufox-cli -- fetch
 
       - name: Run ignored (live) tests
-        run: cargo test --workspace -- --ignored
+        run: cargo test --workspace --no-fail-fast -- --ignored

@@ -94,9 +94,9 @@ async fn http_credentials_answer_basic_auth() {
             .to_string()
     };
 
-    page.set_http_credentials(Some(&[camoufox_juggler::HttpCredentials::new(
+    page.set_http_credentials(Some(&camoufox_juggler::HttpCredentials::new(
         "user", "pass",
-    )]))
+    )))
     .await
     .unwrap();
     page.goto(&url).await.expect("goto");

@@ -171,18 +171,15 @@ impl JugglerPage {
     }
 
     /// Answers HTTP authentication challenges (basic/digest) in this
-    /// page's browser context (`Browser.setHTTPCredentials`); `None` or an
-    /// empty slice stops answering. Applies to every page sharing the
-    /// context.
+    /// page's browser context (`Browser.setHTTPCredentials`); `None` stops
+    /// answering. Applies to every page sharing the context.
     pub async fn set_http_credentials(
         &self,
-        credentials: Option<&[crate::protocol::commands::HttpCredentials]>,
+        credentials: Option<&crate::protocol::commands::HttpCredentials>,
     ) -> Result<()> {
         let command = crate::protocol::commands::SetHttpCredentials {
             browser_context_id: self.browser_context_id.clone(),
-            credentials: credentials
-                .filter(|list| !list.is_empty())
-                .map(<[_]>::to_vec),
+            credentials: credentials.cloned(),
         };
         self.connection
             .call(None, &command, DEFAULT_COMMAND_TIMEOUT)

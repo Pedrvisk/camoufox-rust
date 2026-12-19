@@ -363,19 +363,17 @@ impl JugglerBrowser {
     /// Answers HTTP authentication challenges (basic/digest) in a browser
     /// context with these credentials (`Browser.setHTTPCredentials`).
     ///
-    /// Replaces the previous credentials; `None` (or an empty slice)
-    /// stops answering, so the page sees the 401. Proxy authentication is
-    /// configured separately through the launch proxy.
+    /// Replaces the previous credentials; `None` stops answering, so the
+    /// page sees the 401. Proxy authentication is configured separately
+    /// through the launch proxy.
     pub async fn set_http_credentials(
         &self,
         browser_context_id: Option<&str>,
-        credentials: Option<&[HttpCredentials]>,
+        credentials: Option<&HttpCredentials>,
     ) -> Result<()> {
         let command = commands::SetHttpCredentials {
             browser_context_id: browser_context_id.map(str::to_string),
-            credentials: credentials
-                .filter(|list| !list.is_empty())
-                .map(<[HttpCredentials]>::to_vec),
+            credentials: credentials.cloned(),
         };
         self.connection
             .call(None, &command, DEFAULT_COMMAND_TIMEOUT)

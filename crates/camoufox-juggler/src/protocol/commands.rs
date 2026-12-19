@@ -293,7 +293,7 @@ pub struct SetHttpCredentials {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub browser_context_id: Option<String>,
     /// Credentials to answer with; `None` stops answering challenges.
-    pub credentials: Option<Vec<HttpCredentials>>,
+    pub credentials: Option<HttpCredentials>,
 }
 command!(SetHttpCredentials, "Browser.setHTTPCredentials", Empty);
 
@@ -602,16 +602,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(SetHttpCredentials {
                 browser_context_id: None,
-                credentials: Some(vec![
-                    HttpCredentials::new("u", "p"),
-                    HttpCredentials::new("a", "b").for_origin("https://x.test"),
-                ]),
+                credentials: Some(HttpCredentials::new("a", "b").for_origin("https://x.test")),
             })
             .unwrap(),
-            json!({"credentials": [
-                {"username": "u", "password": "p"},
-                {"username": "a", "password": "b", "origin": "https://x.test"}
-            ]})
+            json!({"credentials": {"username": "a", "password": "b", "origin": "https://x.test"}})
         );
     }
 

@@ -1,6 +1,10 @@
 //! Navigation: `goto`, `navigate` and `reload`.
 
 use super::*;
+
+/// How long `goto`/`navigate` wait for a fresh page's main frame to
+/// attach (cold starts on macOS and Windows runners can take a while).
+const MAIN_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 use crate::protocol::commands::{Navigate, Reload};
 
 impl JugglerPage {
@@ -14,7 +18,7 @@ impl JugglerPage {
     pub async fn goto_with_timeout(&self, url: &str, timeout: Duration) -> Result<String> {
         self.wait_until(
             || self.main_frame_id().is_some(),
-            Duration::from_secs(10),
+            MAIN_FRAME_TIMEOUT,
             "main frame",
         )
         .await?;
@@ -94,7 +98,7 @@ impl JugglerPage {
     pub async fn navigate(&self, url: &str) -> Result<String> {
         self.wait_until(
             || self.main_frame_id().is_some(),
-            Duration::from_secs(10),
+            MAIN_FRAME_TIMEOUT,
             "main frame",
         )
         .await?;
