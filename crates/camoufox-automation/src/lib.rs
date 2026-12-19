@@ -4,6 +4,7 @@ pub mod duration;
 pub mod model;
 pub mod runner;
 pub mod schedule;
+pub mod scheduler;
 pub mod script;
 pub mod secrets;
 pub mod service;

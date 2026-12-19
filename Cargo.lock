@@ -299,6 +299,7 @@ dependencies = [
  "croner",
  "dirs",
  "futures-util",
+ "nix 0.29.0",
  "rand 0.8.8",
  "reqwest",
  "rhai",

@@ -43,3 +43,6 @@ base64 = "0.22"
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true

@@ -87,6 +87,16 @@ enum AutoAction {
         #[arg(long = "var", value_name = "KEY=VALUE")]
         vars: Vec<String>,
     },
+    /// Start the scheduler: runs every enabled automation on its schedule
+    /// until Ctrl+C.
+    Serve {
+        /// Also add and keep in sync every .rhai file in this directory.
+        #[arg(long)]
+        watch: Option<PathBuf>,
+        /// Runs allowed at the same time.
+        #[arg(long, default_value_t = 2)]
+        concurrency: usize,
+    },
     /// List past runs, newest first.
     History {
         /// Only this automation.
@@ -296,6 +306,20 @@ pub async fn run(args: AutoArgs) -> Result<()> {
             print_next(&a.config.schedule()?, n);
         }
         AutoAction::Init { .. } => unreachable!("handled above"),
+        AutoAction::Serve { watch, concurrency } => {
+            let opts = camoufox_automation::scheduler::SchedulerOptions {
+                concurrency,
+                watch_dir: watch,
+                notice: Some(std::sync::Arc::new(|line: &str| {
+                    println!("{} {line}", Local::now().format("%Y-%m-%d %H:%M:%S"));
+                })),
+                ..Default::default()
+            };
+            let shutdown = async {
+                let _ = tokio::signal::ctrl_c().await;
+            };
+            camoufox_automation::scheduler::serve(svc, opts, shutdown).await?;
+        }
         AutoAction::Run {
             target,
             headed,

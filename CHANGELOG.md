@@ -41,6 +41,16 @@ workspace.
   `auto run <file|id> [--headed] [--var k=v]` (live timeline, exit code 2
   on failure), `auto history`, `auto show-run [--json]`,
   `auto logs [--follow]`, `auto artifacts`, `auto pin|unpin`.
+- Scheduler: `camoufox auto serve [--watch <dir>] [--concurrency N]` runs
+  every enabled automation on its schedule until Ctrl+C. It handles
+  `jitter`, missed runs after downtime (`missed: "skip" | "run_once" |
+  "catch_up"` with `missed_max_age` / `missed_max`), overlapping starts
+  (`overlap: "skip" | "queue" | "allow"`), retries with exponential
+  backoff (`retries`, `retry_backoff`) and a global concurrency limit.
+  Automations added from another terminal are picked up within seconds;
+  `--watch` keeps a folder of `.rhai` files in sync. A `daemon.lock` stops
+  two daemons sharing one data directory, and runs cut off by a crash are
+  marked `interrupted` on the next start.
 
 ### Fixed
 
