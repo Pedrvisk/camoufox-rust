@@ -94,6 +94,45 @@ impl Default for BrowserPoolOptions {
     }
 }
 
+/// Benches personas whose block rate climbs (see
+/// [`Orchestrator::set_retirement_policy`]).
+///
+/// After each tracked session the persona's block rate is checked; once
+/// it has at least `min_visits` visits and blocks more than
+/// `max_block_rate` of them, it is retired or rested. Benched personas
+/// are skipped when picking a persona (a fresh one is generated if
+/// nothing else is left). A rested persona is judged only on visits made
+/// after it comes back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RetirementPolicy {
+    /// Highest acceptable share of blocked visits (`0.0..=1.0`).
+    pub max_block_rate: f64,
+    /// Visits needed before the rate is judged.
+    pub min_visits: u64,
+    /// What happens to a persona over the limit.
+    pub action: RetireAction,
+}
+
+impl Default for RetirementPolicy {
+    fn default() -> Self {
+        Self {
+            max_block_rate: 0.3,
+            min_visits: 20,
+            action: RetireAction::Rest(std::time::Duration::from_secs(6 * 3600)),
+        }
+    }
+}
+
+/// What [`RetirementPolicy`] does with a persona that blocks too often.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetireAction {
+    /// Take it out of rotation for this long, then let it back in.
+    Rest(std::time::Duration),
+    /// Take it out of rotation for good (undo with
+    /// [`Orchestrator::reinstate`]).
+    Retire,
+}
+
 /// A browser waiting in the pool.
 struct IdleBrowser {
     persona_id: String,
@@ -116,11 +155,73 @@ pub struct RotationBookkeeping {
     /// persona id → outcome counters.
     #[serde(default)]
     pub metrics: BTreeMap<String, crate::metrics::PersonaMetrics>,
+    /// Personas taken out of rotation for good (see [`RetirementPolicy`]).
+    #[serde(default)]
+    pub retired: std::collections::BTreeSet<String>,
+    /// persona id → Unix time (seconds) until which it rests.
+    #[serde(default)]
+    pub resting: BTreeMap<String, u64>,
+    /// persona id → `(visits, blocked)` when it last came back from a
+    /// rest; the block rate is judged on visits after that.
+    #[serde(default)]
+    pub rest_baseline: BTreeMap<String, (u64, u64)>,
 }
 
 const BOOKKEEPING_PERSONA_ID: &str = "__rotation_state__";
 
 impl RotationBookkeeping {
+    /// Loads the bookkeeping persisted in a persona store (empty when the
+    /// store has none yet), e.g. to report metrics without launching.
+    pub async fn load(store: &PersonaStore) -> Result<Self> {
+        load_bookkeeping(store).await
+    }
+
+    /// Whether `persona_id` is retired or resting at `now` (Unix seconds).
+    pub fn is_benched(&self, persona_id: &str, now: u64) -> bool {
+        self.retired.contains(persona_id)
+            || self
+                .resting
+                .get(persona_id)
+                .is_some_and(|until| *until > now)
+    }
+
+    /// Applies `policy` to a persona's metrics after a session: retires
+    /// it or sends it to rest when its block rate (since its last rest)
+    /// is too high. Returns the action taken.
+    fn apply_retirement(
+        &mut self,
+        persona_id: &str,
+        policy: &RetirementPolicy,
+        now: u64,
+    ) -> Option<RetireAction> {
+        let metrics = self.metrics.get(persona_id)?;
+        let (base_visits, base_blocked) = self
+            .rest_baseline
+            .get(persona_id)
+            .copied()
+            .unwrap_or_default();
+        let visits = metrics.visits.saturating_sub(base_visits);
+        let blocked = metrics.blocked.saturating_sub(base_blocked);
+        if visits == 0 || visits < policy.min_visits {
+            return None;
+        }
+        if (blocked as f64 / visits as f64) <= policy.max_block_rate {
+            return None;
+        }
+        match policy.action {
+            RetireAction::Retire => {
+                self.retired.insert(persona_id.to_string());
+            }
+            RetireAction::Rest(duration) => {
+                self.resting
+                    .insert(persona_id.to_string(), now + duration.as_secs());
+                self.rest_baseline
+                    .insert(persona_id.to_string(), (metrics.visits, metrics.blocked));
+            }
+        }
+        Some(policy.action)
+    }
+
     /// Converts into the pure rotation-state shape.
     fn to_rotation_state(&self) -> RotationState {
         RotationState {
@@ -259,6 +360,8 @@ struct OrchestratorInner {
     browser_pool: Option<BrowserPoolOptions>,
     /// Idle browsers, oldest first.
     idle: tokio::sync::Mutex<Vec<IdleBrowser>>,
+    /// Benches personas with a high block rate.
+    retirement: std::sync::Mutex<Option<RetirementPolicy>>,
 }
 
 /// Pool of persona-driven browser sessions.
@@ -306,6 +409,7 @@ impl Orchestrator {
                 slots: Arc::new(tokio::sync::Semaphore::new(permits)),
                 browser_pool,
                 idle: tokio::sync::Mutex::new(Vec::new()),
+                retirement: std::sync::Mutex::new(None),
             }),
         })
     }
@@ -313,6 +417,56 @@ impl Orchestrator {
     /// The orchestrator configuration.
     pub fn options(&self) -> &OrchestratorOptions {
         &self.inner.options
+    }
+
+    /// Retires or rests personas whose block rate climbs (`None` turns it
+    /// off, the default). Applies from the next closed session on, for
+    /// every clone of this orchestrator.
+    pub fn set_retirement_policy(&self, policy: Option<RetirementPolicy>) {
+        *self.inner.retirement.lock().unwrap() = policy;
+    }
+
+    /// Personas retired for good.
+    pub async fn retired(&self) -> Vec<String> {
+        self.inner
+            .bookkeeping
+            .lock()
+            .await
+            .retired
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Personas resting now, with the Unix time (seconds) they come back.
+    pub async fn resting(&self) -> BTreeMap<String, u64> {
+        let now = now_seconds();
+        self.inner
+            .bookkeeping
+            .lock()
+            .await
+            .resting
+            .iter()
+            .filter(|(_, until)| **until > now)
+            .map(|(id, until)| (id.clone(), *until))
+            .collect()
+    }
+
+    /// Puts a retired or resting persona back into rotation; its block
+    /// rate is judged afresh from now on.
+    pub async fn reinstate(&self, persona_id: &str) -> Result<()> {
+        let mut bookkeeping = self.inner.bookkeeping.lock().await;
+        bookkeeping.retired.remove(persona_id);
+        bookkeeping.resting.remove(persona_id);
+        if let Some(metrics) = bookkeeping.metrics.get(persona_id) {
+            let baseline = (metrics.visits, metrics.blocked);
+            bookkeeping
+                .rest_baseline
+                .insert(persona_id.to_string(), baseline);
+        }
+        let snapshot = bookkeeping.clone();
+        drop(bookkeeping);
+        persist_bookkeeping(&self.inner.store, &snapshot).await
     }
 
     /// Number of idle browsers waiting in the pool.
@@ -479,12 +633,24 @@ impl OrchestratorInner {
             .map(|summary| summary.id)
             .filter(|id| id != BOOKKEEPING_PERSONA_ID)
             .collect();
+        // Retired and resting personas sit out.
+        let now = now_seconds();
+        let ids: Vec<String> = ids
+            .into_iter()
+            .filter(|id| !bookkeeping.is_benched(id, now))
+            .collect();
         let pool: Vec<PersonaRecord> =
             futures_util::future::try_join_all(ids.iter().map(|id| store.load(id)))
                 .await?
                 .into_iter()
                 .flatten()
                 .collect();
+        let persona_domains: BTreeMap<String, Vec<String>> = bookkeeping
+            .persona_domains
+            .iter()
+            .filter(|(id, _)| !bookkeeping.is_benched(id, now))
+            .map(|(id, domains)| (id.clone(), domains.clone()))
+            .collect();
 
         let current = pool.first().cloned();
         let state = bookkeeping.to_rotation_state();
@@ -493,7 +659,7 @@ impl OrchestratorInner {
             pool: &pool,
             state: &state,
             domain,
-            persona_domains: &bookkeeping.persona_domains,
+            persona_domains: &persona_domains,
         };
         let decision = self.options.policy.decide(&ctx);
 
@@ -507,6 +673,12 @@ impl OrchestratorInner {
                 }
             }
             RotationDecision::Generate { suggested_id, .. } => {
+                // Never resurrect a benched persona under its old id.
+                let suggested_id = if bookkeeping.is_benched(&suggested_id, now) {
+                    format!("{suggested_id}-{now}")
+                } else {
+                    suggested_id
+                };
                 let request = fingerprint_request(&self.options.base_options);
                 let record = store
                     .get_or_generate(&suggested_id, None::<String>, request)
@@ -554,6 +726,16 @@ impl OrchestratorInner {
                 entry.push(domain);
             }
         }
+        let policy = *self.retirement.lock().unwrap();
+        if let Some(policy) = policy {
+            if let Some(action) = bookkeeping.apply_retirement(persona_id, &policy, now_seconds()) {
+                tracing::info!(
+                    persona = persona_id,
+                    ?action,
+                    "benching persona: block rate too high"
+                );
+            }
+        }
         let snapshot = bookkeeping.clone();
         drop(bookkeeping);
         persist_bookkeeping(&self.store, &snapshot).await
@@ -591,33 +773,28 @@ fn fingerprint_request(options: &LaunchOptions) -> camoufox_core::fingerprint::F
 
 /// Loads the persisted bookkeeping from the persona store metadata.
 async fn load_bookkeeping(store: &PersonaStore) -> Result<RotationBookkeeping> {
-    match store.load(BOOKKEEPING_PERSONA_ID).await? {
-        Some(record) => {
-            // Recover the bookkeeping from the record's metadata.
-            let metadata = &record.metadata;
-            let uses = metadata
-                .get("uses")
-                .and_then(|value| serde_json::from_value(value.clone()).ok())
-                .unwrap_or_default();
-            let persona_domains = metadata
-                .get("persona_domains")
-                .and_then(|value| serde_json::from_value(value.clone()).ok())
-                .unwrap_or_default();
-            let metrics = metadata
-                .get("metrics")
-                .and_then(|value| serde_json::from_value(value.clone()).ok())
-                .unwrap_or_default();
-            Ok(RotationBookkeeping {
-                uses,
-                persona_domains,
-                metrics,
-            })
-        }
-        None => Ok(RotationBookkeeping::default()),
+    let Some(record) = store.load(BOOKKEEPING_PERSONA_ID).await? else {
+        return Ok(RotationBookkeeping::default());
+    };
+    // Each field lives under its own metadata key; missing or unreadable
+    // keys fall back to empty.
+    fn field<T: serde::de::DeserializeOwned + Default>(record: &PersonaRecord, key: &str) -> T {
+        record
+            .metadata
+            .get(key)
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+            .unwrap_or_default()
     }
+    Ok(RotationBookkeeping {
+        uses: field(&record, "uses"),
+        persona_domains: field(&record, "persona_domains"),
+        metrics: field(&record, "metrics"),
+        retired: field(&record, "retired"),
+        resting: field(&record, "resting"),
+        rest_baseline: field(&record, "rest_baseline"),
+    })
 }
 
-/// Persists the bookkeeping into the persona store metadata.
 async fn persist_bookkeeping(
     store: &PersonaStore,
     bookkeeping: &RotationBookkeeping,
@@ -639,6 +816,18 @@ async fn persist_bookkeeping(
     record.metadata.insert(
         "metrics".into(),
         serde_json::to_value(&bookkeeping.metrics)?,
+    );
+    record.metadata.insert(
+        "retired".into(),
+        serde_json::to_value(&bookkeeping.retired)?,
+    );
+    record.metadata.insert(
+        "resting".into(),
+        serde_json::to_value(&bookkeeping.resting)?,
+    );
+    record.metadata.insert(
+        "rest_baseline".into(),
+        serde_json::to_value(&bookkeeping.rest_baseline)?,
     );
     store.save(&record).await
 }
@@ -750,7 +939,7 @@ mod tests {
         let restored = RotationBookkeeping {
             uses,
             persona_domains: domains,
-            metrics: Default::default(),
+            ..Default::default()
         };
         assert_eq!(restored.uses.get("persona-a"), Some(&5));
         assert_eq!(
@@ -760,6 +949,85 @@ mod tests {
                 .map(|v| v.as_slice()),
             Some(&["example.com".to_string()][..])
         );
+    }
+
+    #[test]
+    fn retirement_rests_then_judges_only_new_visits() {
+        let policy = RetirementPolicy {
+            max_block_rate: 0.5,
+            min_visits: 4,
+            action: RetireAction::Rest(std::time::Duration::from_secs(100)),
+        };
+        let mut bookkeeping = RotationBookkeeping::default();
+        let mut metrics = crate::metrics::PersonaMetrics::default();
+        for _ in 0..3 {
+            metrics.record(crate::metrics::VisitOutcome::Blocked);
+        }
+        bookkeeping.metrics.insert("p".into(), metrics.clone());
+        // Too few visits to judge.
+        assert_eq!(bookkeeping.apply_retirement("p", &policy, 1_000), None);
+
+        metrics.record(crate::metrics::VisitOutcome::Ok);
+        bookkeeping.metrics.insert("p".into(), metrics.clone());
+        assert_eq!(
+            bookkeeping.apply_retirement("p", &policy, 1_000),
+            Some(policy.action)
+        );
+        assert!(bookkeeping.is_benched("p", 1_050));
+        assert!(!bookkeeping.is_benched("p", 1_100), "rest is over");
+
+        // Back from rest: the old blocks no longer count.
+        for _ in 0..4 {
+            metrics.record(crate::metrics::VisitOutcome::Ok);
+        }
+        bookkeeping.metrics.insert("p".into(), metrics);
+        assert_eq!(bookkeeping.apply_retirement("p", &policy, 1_200), None);
+
+        let retire = RetirementPolicy {
+            action: RetireAction::Retire,
+            max_block_rate: 0.0,
+            min_visits: 1,
+        };
+        let mut blocked = crate::metrics::PersonaMetrics::default();
+        blocked.record(crate::metrics::VisitOutcome::Blocked);
+        bookkeeping.metrics.insert("q".into(), blocked);
+        bookkeeping.apply_retirement("q", &retire, 0);
+        assert!(bookkeeping.is_benched("q", u64::MAX));
+    }
+
+    #[tokio::test]
+    async fn benched_personas_are_skipped_and_persisted() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = format!("sqlite:{}", dir.path().join("p.db").display());
+        let options = OrchestratorOptions {
+            base_options: LaunchOptions::default(),
+            store_spec: spec,
+            policy: RotationPolicy::None,
+            concurrency: 1,
+        };
+        let orchestrator = Orchestrator::new(options.clone()).await.unwrap();
+        orchestrator.set_retirement_policy(Some(RetirementPolicy {
+            max_block_rate: 0.5,
+            min_visits: 2,
+            action: RetireAction::Retire,
+        }));
+        let inner = &orchestrator.inner;
+        let first = inner.select_persona(None).await.unwrap();
+        let mut session = crate::metrics::PersonaMetrics::default();
+        session.record(crate::metrics::VisitOutcome::Blocked);
+        session.record(crate::metrics::VisitOutcome::Blocked);
+        inner.record_use(&first.id, None, &session).await.unwrap();
+        assert_eq!(orchestrator.retired().await, vec![first.id.clone()]);
+
+        // The retired persona is skipped: a new one is generated.
+        let second = inner.select_persona(None).await.unwrap();
+        assert_ne!(second.id, first.id);
+
+        // Retirement survives a reload, and can be undone.
+        let reloaded = Orchestrator::new(options).await.unwrap();
+        assert_eq!(reloaded.retired().await, vec![first.id.clone()]);
+        reloaded.reinstate(&first.id).await.unwrap();
+        assert!(reloaded.retired().await.is_empty());
     }
 
     #[tokio::test]
