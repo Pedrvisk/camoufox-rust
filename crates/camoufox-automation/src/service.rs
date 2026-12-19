@@ -9,6 +9,7 @@ use chrono::Utc;
 
 use crate::config::{parse_config, validate_id};
 use crate::model::{AutomationRecord, Run, RunEvent, RunFilter};
+use crate::runner::{juggler_factory, DriverFactory, RunOptions};
 use crate::secrets::SecretBox;
 use crate::store::{self, AutomationStore};
 
@@ -28,6 +29,7 @@ pub enum AddOutcome {
 pub struct AutomationService {
     pub(crate) store: Arc<dyn AutomationStore>,
     pub(crate) secrets: SecretBox,
+    pub(crate) driver_factory: DriverFactory,
 }
 
 impl AutomationService {
@@ -38,6 +40,7 @@ impl AutomationService {
         Ok(Self {
             store,
             secrets: SecretBox::load_default()?,
+            driver_factory: juggler_factory(),
         })
     }
 
@@ -48,7 +51,23 @@ impl AutomationService {
 
     /// Builds from parts (tests, custom stores).
     pub fn with_store(store: Arc<dyn AutomationStore>, secrets: SecretBox) -> Self {
-        Self { store, secrets }
+        Self {
+            store,
+            secrets,
+            driver_factory: juggler_factory(),
+        }
+    }
+
+    /// Replaces how browsers are started (tests, custom drivers).
+    pub fn with_driver_factory(mut self, factory: DriverFactory) -> Self {
+        self.driver_factory = factory;
+        self
+    }
+
+    /// Runs an automation now and waits for the result.
+    pub async fn run_now(&self, id: &str, opts: RunOptions) -> Result<Run> {
+        let record = self.get(id).await?;
+        crate::runner::execute(self, &record, opts).await
     }
 
     /// The underlying store.

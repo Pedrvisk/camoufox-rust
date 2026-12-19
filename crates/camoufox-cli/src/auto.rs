@@ -65,6 +65,73 @@ enum AutoAction {
         #[arg(short, long, default_value_t = 5)]
         n: usize,
     },
+    /// Create a new .rhai file from a template.
+    Init {
+        /// Automation id (also the file name: <name>.rhai).
+        name: String,
+        /// Template: screenshot, extract, login or api.
+        #[arg(long, short, default_value = "screenshot")]
+        template: String,
+        /// Directory to write into.
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+    },
+    /// Run an automation now and print its steps as they happen.
+    Run {
+        /// A .rhai file (added or updated first) or an automation id.
+        target: String,
+        /// Show the browser window.
+        #[arg(long)]
+        headed: bool,
+        /// Override a var: --var key=value (repeatable; JSON values allowed).
+        #[arg(long = "var", value_name = "KEY=VALUE")]
+        vars: Vec<String>,
+    },
+    /// List past runs, newest first.
+    History {
+        /// Only this automation.
+        id: Option<String>,
+        /// Only this status (succeeded, failed, timed_out, cancelled, interrupted).
+        #[arg(long)]
+        status: Option<String>,
+        /// How many.
+        #[arg(short, long, default_value_t = 20)]
+        n: usize,
+    },
+    /// Show everything a run recorded: steps, logs, HTTP calls, outputs, files.
+    ShowRun {
+        /// Run id (see `history`).
+        run_id: String,
+        /// Print as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print a run's timeline; --follow waits for new lines until it ends.
+    Logs {
+        /// Run id.
+        run_id: String,
+        /// Keep printing until the run ends.
+        #[arg(long, short)]
+        follow: bool,
+    },
+    /// Copy a run's files (screenshots, HTML) into a directory.
+    Artifacts {
+        /// Run id.
+        run_id: String,
+        /// Destination directory.
+        #[arg(long, short, default_value = ".")]
+        out: PathBuf,
+    },
+    /// Keep a run forever (never pruned).
+    Pin {
+        /// Run id.
+        run_id: String,
+    },
+    /// Let a pinned run be pruned again.
+    Unpin {
+        /// Run id.
+        run_id: String,
+    },
     /// Manage secrets read by scripts with secret("name").
     Secret {
         #[command(subcommand)]
@@ -102,6 +169,31 @@ pub async fn run(args: AutoArgs) -> Result<()> {
             let script = read_script(Path::new(target))?;
             let config = camoufox_automation::config::parse_config(&script)?;
             println!("{target}: ok ({})", config.schedule()?.describe());
+            return Ok(());
+        }
+        AutoAction::Init {
+            name,
+            template,
+            dir,
+        } => {
+            camoufox_automation::config::validate_id(name)?;
+            let body = camoufox_automation::templates::render(template, name).ok_or_else(|| {
+                CamoufoxError::Automation(format!(
+                    "unknown template '{template}' (choose from: {})",
+                    camoufox_automation::templates::NAMES.join(", ")
+                ))
+            })?;
+            let path = dir.join(format!("{name}.rhai"));
+            if path.exists() {
+                return Err(CamoufoxError::Automation(format!(
+                    "{} already exists",
+                    path.display()
+                )));
+            }
+            std::fs::create_dir_all(dir)?;
+            std::fs::write(&path, body)?;
+            println!("created {}", path.display());
+            println!("next: edit it, then `camoufox auto run {}`", path.display());
             return Ok(());
         }
         AutoAction::Next { target, n } if is_file(target) => {
@@ -203,6 +295,149 @@ pub async fn run(args: AutoArgs) -> Result<()> {
             let a = svc.get(&target).await?;
             print_next(&a.config.schedule()?, n);
         }
+        AutoAction::Init { .. } => unreachable!("handled above"),
+        AutoAction::Run {
+            target,
+            headed,
+            vars,
+        } => {
+            let id = if is_file(&target) {
+                let (record, outcome) = svc.add_file(Path::new(&target)).await?;
+                if outcome != AddOutcome::Unchanged {
+                    println!("{}: saved (v{})", record.id, record.version);
+                }
+                record.id
+            } else {
+                target
+            };
+            let mut opts = camoufox_automation::runner::RunOptions {
+                headless: headed.then_some(false),
+                on_event: Some(std::sync::Arc::new(print_event)),
+                ..Default::default()
+            };
+            for kv in vars {
+                let (k, v) = kv.split_once('=').ok_or_else(|| {
+                    CamoufoxError::Automation(format!("--var '{kv}': expected key=value"))
+                })?;
+                let value = serde_json::from_str(v)
+                    .unwrap_or_else(|_| serde_json::Value::String(v.to_string()));
+                opts.vars.insert(k.to_string(), value);
+            }
+            let run = svc.run_now(&id, opts).await?;
+            println!();
+            print_run_summary(&run);
+            if run.status.is_failure()
+                || run.status == camoufox_automation::model::RunStatus::Cancelled
+            {
+                std::process::exit(2);
+            }
+        }
+        AutoAction::History { id, status, n } => {
+            let status =
+                match status {
+                    Some(s) => Some(camoufox_automation::model::RunStatus::parse(&s).ok_or_else(
+                        || CamoufoxError::Automation(format!("unknown status '{s}'")),
+                    )?),
+                    None => None,
+                };
+            let runs = svc
+                .history(&camoufox_automation::model::RunFilter {
+                    automation_id: id,
+                    status,
+                    limit: n,
+                })
+                .await?;
+            if runs.is_empty() {
+                println!("no runs yet");
+            }
+            println!(
+                "{:<44} {:<12} {:<9} {:<20} {:>8}  ERROR",
+                "RUN", "STATUS", "TRIGGER", "STARTED", "TIME"
+            );
+            for r in runs {
+                println!(
+                    "{:<44} {:<12} {:<9} {:<20} {:>8}  {}",
+                    r.id,
+                    r.status.as_str(),
+                    r.trigger.as_str(),
+                    when(r.started_at),
+                    r.duration().map(fmt_secs).unwrap_or_default(),
+                    r.error.as_deref().map(first_line).unwrap_or_default()
+                );
+            }
+        }
+        AutoAction::ShowRun { run_id, json } => {
+            let run = svc.run_details(&run_id).await?;
+            let events = svc.events(&run_id, 0).await?;
+            let artifacts = svc.store().list_artifacts(&run_id).await?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "run": run,
+                        "events": events,
+                        "artifacts": artifacts,
+                    }))?
+                );
+                return Ok(());
+            }
+            print_run_summary(&run);
+            println!("\ntimeline:");
+            for e in &events {
+                print_event(e);
+            }
+            if !artifacts.is_empty() {
+                println!("\nfiles:");
+                for a in &artifacts {
+                    println!(
+                        "  {:<10} {:<20} {} ({} bytes)",
+                        a.kind, a.name, a.path, a.bytes
+                    );
+                }
+            }
+        }
+        AutoAction::Logs { run_id, follow } => {
+            let mut after = 0;
+            loop {
+                for e in svc.events(&run_id, after).await? {
+                    after = e.seq;
+                    print_event(&e);
+                }
+                if !follow || svc.run_details(&run_id).await?.status.is_finished() {
+                    // One last read so nothing written at the end is missed.
+                    if follow {
+                        for e in svc.events(&run_id, after).await? {
+                            print_event(&e);
+                        }
+                    }
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        }
+        AutoAction::Artifacts { run_id, out } => {
+            let artifacts = svc.store().list_artifacts(&run_id).await?;
+            if artifacts.is_empty() {
+                println!("run {run_id} saved no files");
+            }
+            std::fs::create_dir_all(&out)?;
+            for a in artifacts {
+                let src = Path::new(&a.path);
+                let name = src.file_name().map(|n| n.to_owned()).unwrap_or_default();
+                let dest = out.join(name);
+                std::fs::copy(src, &dest)
+                    .map_err(|e| CamoufoxError::Automation(format!("{}: {e}", a.path)))?;
+                println!("{}", dest.display());
+            }
+        }
+        AutoAction::Pin { run_id } => {
+            svc.set_pinned(&run_id, true).await?;
+            println!("{run_id}: pinned");
+        }
+        AutoAction::Unpin { run_id } => {
+            svc.set_pinned(&run_id, false).await?;
+            println!("{run_id}: unpinned");
+        }
         AutoAction::Secret { action } => match action {
             SecretAction::Set { name, value } => {
                 let value = match value {
@@ -231,6 +466,67 @@ pub async fn run(args: AutoArgs) -> Result<()> {
         },
     }
     Ok(())
+}
+
+fn print_event(e: &camoufox_automation::model::RunEvent) {
+    use camoufox_automation::model::{EventKind, Level};
+    let mark = match (e.level, e.kind) {
+        (Level::Error, _) => "x",
+        (Level::Warn, _) => "!",
+        (_, EventKind::Step) => ">",
+        (_, EventKind::Http) => "~",
+        (_, EventKind::Log) => "-",
+        (_, EventKind::System) => "*",
+    };
+    let time = e.at.with_timezone(&Local).format("%H:%M:%S");
+    let took = e
+        .duration_ms
+        .map(|d| format!(" ({d} ms)"))
+        .unwrap_or_default();
+    println!("{time} {mark} {}{took}", e.message);
+}
+
+fn print_run_summary(run: &camoufox_automation::model::Run) {
+    println!("run:      {}", run.id);
+    println!(
+        "status:   {} ({}, attempt {}, v{})",
+        run.status.as_str(),
+        run.trigger.as_str(),
+        run.attempt,
+        run.version
+    );
+    println!("started:  {}", when(run.started_at));
+    if let Some(d) = run.duration() {
+        println!("took:     {}", fmt_secs(d));
+    }
+    if let Some(p) = &run.persona_id {
+        println!("persona:  {p}");
+    }
+    if let Some(e) = &run.error {
+        println!("error:    {e}");
+    }
+    if !run.outputs.is_empty() {
+        println!("outputs:");
+        for (k, v) in &run.outputs {
+            println!("  {k} = {v}");
+        }
+    }
+    if let Some(r) = &run.result {
+        println!("result:   {r}");
+    }
+}
+
+fn fmt_secs(d: chrono::Duration) -> String {
+    format!("{:.1}s", d.num_milliseconds() as f64 / 1000.0)
+}
+
+fn first_line(s: &str) -> String {
+    let line = s.lines().next().unwrap_or("");
+    if line.chars().count() > 60 {
+        format!("{}…", line.chars().take(60).collect::<String>())
+    } else {
+        line.to_string()
+    }
 }
 
 fn print_next(schedule: &camoufox_automation::schedule::Schedule, n: usize) {

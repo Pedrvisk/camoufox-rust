@@ -298,6 +298,7 @@ dependencies = [
  "chrono-tz",
  "croner",
  "dirs",
+ "futures-util",
  "rand 0.8.8",
  "reqwest",
  "rhai",

@@ -23,6 +23,24 @@ workspace.
 - `camoufox auto` in the CLI behind the new `automation` feature (off by
   default): `validate`, `add`, `list`, `show`, `enable`, `disable`, `rm`,
   `next` and `secret set|list|rm`.
+- Script runner: each run executes the Rhai script on a blocking thread
+  with `browser` (Camoufox launched on the first `new_page()`), `vars`,
+  page actions (`navigate`, `reload`, `evaluate`, `screenshot`,
+  `save_html`, `wait_for_selector`, `press`, `type_text`,
+  `solve_cloudflare`, …), locators (`click`, `fill`, `inner_text`,
+  `get_attribute`, `count`, `nth`, `wait_for`, …), `log`/`warn`, `emit`,
+  `fail`, `sleep`/`human_sleep`, `secret`, `state_get`/`state_set` and a
+  single generic `http_request(#{ method, url, headers, query, json, body,
+  form, multipart, timeout })`. (`goto` is reserved in Rhai, so pages use
+  `navigate`.)
+- Every run is saved: status, trigger, timings, a timeline of each step,
+  log line and HTTP call (with duration), outputs, return value, error with
+  script line, screenshots (plus one automatically on failure). Secret
+  values are masked everywhere. Runs have a timeout and can be cancelled.
+- CLI: `auto init <name> --template screenshot|extract|login|api`,
+  `auto run <file|id> [--headed] [--var k=v]` (live timeline, exit code 2
+  on failure), `auto history`, `auto show-run [--json]`,
+  `auto logs [--follow]`, `auto artifacts`, `auto pin|unpin`.
 
 ### Fixed
 
