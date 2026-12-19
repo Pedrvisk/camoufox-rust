@@ -38,8 +38,9 @@ async fn main() -> Result<(), Error> {
     page.press_key("Enter").await?;
     println!("submitted: {}", page.locator("#out").inner_text().await?);
 
-    // Scroll with the mouse wheel.
-    page.wheel(200.0, 200.0, 0.0, 800.0).await?;
+    // Scroll with the mouse wheel. Firefox scrolls smoothly, so wait for
+    // the scroll to end before reading the position.
+    page.wheel_and_wait(200.0, 200.0, 0.0, 800.0).await?;
     println!("scrolled to y = {}", page.evaluate("window.scrollY").await?);
 
     browser.close().await?;

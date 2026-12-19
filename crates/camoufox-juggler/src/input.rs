@@ -10,7 +10,8 @@
 //!   [`JugglerPage::key_*`] — `Page.dispatchKeyEvent` / `Page.insertText`
 //! - [`JugglerPage::tap`] — `Page.dispatchTapEvent`
 //! - [`JugglerPage::touch_*`] — `Page.dispatchTouchEvent`
-//! - [`JugglerPage::wheel`] — `Page.dispatchWheelEvent`
+//! - [`JugglerPage::wheel`] / [`JugglerPage::wheel_and_wait`] —
+//!   `Page.dispatchWheelEvent`
 //!
 //! Modifier masks follow the DOM convention: Alt = 1, Ctrl = 2, Meta = 4,
 //! Shift = 8 (see [`Modifiers`]).
@@ -19,6 +20,24 @@ use crate::connection::DEFAULT_COMMAND_TIMEOUT;
 use crate::error::Result;
 use crate::page::JugglerPage;
 use crate::protocol::commands;
+
+/// Resolves once scrolling has ended anywhere in the page: on `scrollend`,
+/// after 200 ms without a `scroll` event, or after 5 s.
+const WAIT_FOR_SCROLL_END: &str = r#"new Promise(resolve => {
+  let quiet;
+  const done = () => {
+    clearTimeout(quiet);
+    clearTimeout(cap);
+    removeEventListener('scroll', onScroll, true);
+    removeEventListener('scrollend', done, true);
+    resolve(true);
+  };
+  const onScroll = () => { clearTimeout(quiet); quiet = setTimeout(done, 200); };
+  const cap = setTimeout(done, 5000);
+  addEventListener('scroll', onScroll, true);
+  addEventListener('scrollend', done, true);
+  onScroll();
+})"#;
 
 /// DOM modifier bit flags (event.modifiers).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -426,6 +445,12 @@ impl JugglerPage {
     }
 
     /// Dispatches a wheel event (scroll).
+    ///
+    /// Firefox scrolls smoothly and asynchronously: this returns as soon as
+    /// the event is dispatched, while the page is still scrolling (often
+    /// still at its old position). Use [`JugglerPage::wheel_and_wait`] to
+    /// read the scroll position afterwards. The distance scrolled follows
+    /// the OS wheel speed and acceleration, so it is not exactly `delta_y`.
     pub async fn wheel(&self, x: f64, y: f64, delta_x: f64, delta_y: f64) -> Result<()> {
         self.wheel_with(x, y, delta_x, delta_y, 0.0, Modifiers::NONE)
             .await
@@ -441,6 +466,12 @@ impl JugglerPage {
         delta_z: f64,
         modifiers: Modifiers,
     ) -> Result<()> {
+        // Wheel events hit the compositor first: wait one frame so it has
+        // the current layout, as Playwright does. Best effort, a page that
+        // cannot evaluate still gets the event.
+        let _ = self
+            .evaluate("new Promise(requestAnimationFrame).then(() => true)")
+            .await;
         let command = commands::DispatchWheelEvent {
             x,
             y,
@@ -451,6 +482,16 @@ impl JugglerPage {
         };
         self.connection
             .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
+            .await?;
+        Ok(())
+    }
+
+    /// [`JugglerPage::wheel`], then waits until the scroll it started has
+    /// ended (a `scrollend` event, or no `scroll` event for 200 ms; at most
+    /// 5 s), so `window.scrollY` and element offsets are final.
+    pub async fn wheel_and_wait(&self, x: f64, y: f64, delta_x: f64, delta_y: f64) -> Result<()> {
+        self.wheel(x, y, delta_x, delta_y).await?;
+        self.evaluate_with_timeout(WAIT_FOR_SCROLL_END, std::time::Duration::from_secs(10))
             .await?;
         Ok(())
     }

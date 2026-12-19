@@ -85,6 +85,11 @@ workspace.
   `keyDown`/`keyUp`/`rawKeyDown` with a `modifiers` field, which Juggler
   rejects. They are now `keydown`/`keyup` without it (`press_key`,
   `press_key_with`, `key_down`, `key_up`, `Locator::press`).
+- Mouse-wheel scrolling looked broken (`window.scrollY` read 0 right after
+  `wheel`): Firefox scrolls smoothly and asynchronously, so the position
+  was read before the scroll had run. `wheel` now waits one frame before
+  dispatching, as Playwright does, and the new `wheel_and_wait` returns
+  only once the scroll has ended. The `keyboard_mouse` example uses it.
 
 ### Added
 
