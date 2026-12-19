@@ -15,6 +15,7 @@
 //! # }
 //! ```
 //!
+//! Input dispatch, screencast, permissions and downloads are typed too.
 //! Methods without a struct here can still be sent untyped with
 //! [`Connection::send_command`](crate::connection::Connection::send_command).
 
@@ -321,6 +322,64 @@ pub struct SetOnlineOverride {
 }
 command!(SetOnlineOverride, "Browser.setOnlineOverride", Empty);
 
+// -- Browser: permissions & downloads -------------------------------------------
+
+/// `Browser.grantPermissions`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrantPermissions {
+    /// Context (default context when absent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_context_id: Option<String>,
+    /// `*` (every origin) or a URL prefix such as `https://example.com`.
+    pub origin: String,
+    /// Permissions to grant.
+    pub permissions: Vec<crate::permission::Permission>,
+}
+command!(GrantPermissions, "Browser.grantPermissions", Empty);
+
+/// `Browser.resetPermissions`.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetPermissions {
+    /// Context (default context when absent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_context_id: Option<String>,
+}
+command!(ResetPermissions, "Browser.resetPermissions", Empty);
+
+/// `downloadOptions` of [`SetDownloadOptions`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadOptions {
+    /// `saveToDisk` or `cancel`.
+    pub behavior: String,
+    /// Directory downloads are saved to (`saveToDisk` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub downloads_dir: Option<String>,
+}
+
+/// `Browser.setDownloadOptions`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetDownloadOptions {
+    /// Context (default context when absent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_context_id: Option<String>,
+    /// Behavior; `None` restores the browser default.
+    pub download_options: Option<DownloadOptions>,
+}
+command!(SetDownloadOptions, "Browser.setDownloadOptions", Empty);
+
+/// `Browser.cancelDownload`.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CancelDownload {
+    /// Download to cancel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uuid: Option<String>,
+}
+command!(CancelDownload, "Browser.cancelDownload", Empty);
+
 // -- Page ----------------------------------------------------------------------
 
 /// `Page.navigate`.
@@ -476,6 +535,137 @@ pub struct InsertText {
 }
 command!(InsertText, "Page.insertText", Empty);
 
+// -- Page: input ----------------------------------------------------------------
+
+/// `Page.dispatchMouseEvent`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchMouseEvent {
+    /// `mousedown`, `mousemove` or `mouseup`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// DOM button code (0 left, 1 middle, 2 right).
+    pub button: u64,
+    /// X (CSS pixels).
+    pub x: f64,
+    /// Y (CSS pixels).
+    pub y: f64,
+    /// Modifier bit mask.
+    pub modifiers: u64,
+    /// Click count.
+    pub click_count: u64,
+    /// Bit mask of pressed buttons.
+    pub buttons: u64,
+}
+command!(DispatchMouseEvent, "Page.dispatchMouseEvent", Empty);
+
+/// `Page.dispatchKeyEvent`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchKeyEvent {
+    /// `keydown` or `keyup`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// `key` value.
+    pub key: String,
+    /// Virtual key code.
+    pub key_code: u64,
+    /// Key location.
+    pub location: u64,
+    /// `code` value.
+    pub code: String,
+    /// Auto-repeat.
+    pub repeat: bool,
+    /// Modifier bit mask.
+    pub modifiers: u64,
+    /// Text inserted by the key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+command!(DispatchKeyEvent, "Page.dispatchKeyEvent", Empty);
+
+/// `Page.dispatchWheelEvent`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchWheelEvent {
+    /// X (CSS pixels).
+    pub x: f64,
+    /// Y (CSS pixels).
+    pub y: f64,
+    /// Horizontal delta.
+    pub delta_x: f64,
+    /// Vertical delta.
+    pub delta_y: f64,
+    /// Z delta.
+    pub delta_z: f64,
+    /// Modifier bit mask.
+    pub modifiers: u64,
+}
+command!(DispatchWheelEvent, "Page.dispatchWheelEvent", Empty);
+
+/// `Page.dispatchTapEvent`.
+#[derive(Debug, Clone, Serialize)]
+pub struct DispatchTapEvent {
+    /// X (CSS pixels).
+    pub x: f64,
+    /// Y (CSS pixels).
+    pub y: f64,
+    /// Modifier bit mask.
+    pub modifiers: u64,
+}
+command!(DispatchTapEvent, "Page.dispatchTapEvent", Empty);
+
+/// `Page.dispatchTouchEvent`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchTouchEvent {
+    /// `touchStart`, `touchMove`, `touchEnd` or `touchCancel`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Touch points.
+    pub touch_points: Vec<crate::input::TouchPoint>,
+    /// Modifier bit mask.
+    pub modifiers: u64,
+}
+
+/// `Page.dispatchTouchEvent` result.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TouchDispatched {
+    /// The page called `preventDefault()`.
+    #[serde(default)]
+    pub default_prevented: bool,
+}
+command!(
+    DispatchTouchEvent,
+    "Page.dispatchTouchEvent",
+    TouchDispatched
+);
+
+// -- Page: screencast -------------------------------------------------------------
+
+/// `Page.startScreencast`.
+#[derive(Debug, Clone, Serialize)]
+pub struct StartScreencast {
+    /// Frame width.
+    pub width: u64,
+    /// Frame height.
+    pub height: u64,
+    /// JPEG quality (0-100).
+    pub quality: u64,
+}
+command!(StartScreencast, "Page.startScreencast", Empty);
+
+/// `Page.stopScreencast`.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct StopScreencast {}
+command!(StopScreencast, "Page.stopScreencast", Empty);
+
+/// `Page.screencastFrameAck`: lets the browser send the next frame.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ScreencastFrameAck {}
+command!(ScreencastFrameAck, "Page.screencastFrameAck", Empty);
+
 // -- Runtime -------------------------------------------------------------------
 
 /// `Runtime.evaluate`.
@@ -606,6 +796,100 @@ mod tests {
             })
             .unwrap(),
             json!({"credentials": {"username": "a", "password": "b", "origin": "https://x.test"}})
+        );
+    }
+
+    #[test]
+    fn input_and_browser_commands_keep_the_wire_shape() {
+        assert_eq!(
+            serde_json::to_value(DispatchMouseEvent {
+                kind: "mousedown".into(),
+                button: 0,
+                x: 1.5,
+                y: 2.0,
+                modifiers: 8,
+                click_count: 1,
+                buttons: 1,
+            })
+            .unwrap(),
+            json!({"type": "mousedown", "button": 0, "x": 1.5, "y": 2.0,
+                   "modifiers": 8, "clickCount": 1, "buttons": 1})
+        );
+        assert_eq!(
+            serde_json::to_value(DispatchKeyEvent {
+                kind: "keydown".into(),
+                key: "a".into(),
+                key_code: 65,
+                location: 0,
+                code: "KeyA".into(),
+                repeat: false,
+                modifiers: 0,
+                text: None,
+            })
+            .unwrap(),
+            json!({"type": "keydown", "key": "a", "keyCode": 65, "location": 0,
+                   "code": "KeyA", "repeat": false, "modifiers": 0})
+        );
+        assert_eq!(
+            serde_json::to_value(DispatchWheelEvent {
+                x: 0.0,
+                y: 0.0,
+                delta_x: 0.0,
+                delta_y: -600.0,
+                delta_z: 0.0,
+                modifiers: 0,
+            })
+            .unwrap(),
+            json!({"x": 0.0, "y": 0.0, "deltaX": 0.0, "deltaY": -600.0,
+                   "deltaZ": 0.0, "modifiers": 0})
+        );
+        assert_eq!(
+            serde_json::to_value(DispatchTouchEvent {
+                kind: "touchStart".into(),
+                touch_points: vec![crate::input::TouchPoint { x: 1.0, y: 2.0 }],
+                modifiers: 0,
+            })
+            .unwrap(),
+            json!({"type": "touchStart", "touchPoints": [{"x": 1.0, "y": 2.0}], "modifiers": 0})
+        );
+        let touched: TouchDispatched =
+            serde_json::from_value(json!({"defaultPrevented": true})).unwrap();
+        assert!(touched.default_prevented);
+        assert!(
+            !serde_json::from_value::<TouchDispatched>(json!({}))
+                .unwrap()
+                .default_prevented
+        );
+        assert_eq!(
+            serde_json::to_value(StartScreencast {
+                width: 800,
+                height: 600,
+                quality: 80
+            })
+            .unwrap(),
+            json!({"width": 800, "height": 600, "quality": 80})
+        );
+        assert_eq!(serde_json::to_value(StopScreencast {}).unwrap(), json!({}));
+        assert_eq!(
+            <ScreencastFrameAck as Command>::METHOD,
+            "Page.screencastFrameAck"
+        );
+        assert_eq!(
+            serde_json::to_value(GrantPermissions {
+                browser_context_id: None,
+                origin: "*".into(),
+                permissions: vec![crate::permission::Permission::Geolocation],
+            })
+            .unwrap(),
+            json!({"origin": "*", "permissions": ["geo"]})
+        );
+        assert_eq!(
+            serde_json::to_value(SetDownloadOptions {
+                browser_context_id: None,
+                download_options: None,
+            })
+            .unwrap(),
+            json!({"downloadOptions": null})
         );
     }
 

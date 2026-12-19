@@ -325,10 +325,9 @@ impl JugglerPage {
                     let session = self.session_id.clone();
                     tokio::spawn(async move {
                         let _ = connection
-                            .send_command(
+                            .call(
                                 Some(&session),
-                                "Page.screencastFrameAck",
-                                serde_json::json!({}),
+                                &crate::protocol::commands::ScreencastFrameAck {},
                                 DEFAULT_COMMAND_TIMEOUT,
                             )
                             .await;

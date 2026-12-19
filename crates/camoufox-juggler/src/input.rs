@@ -15,11 +15,10 @@
 //! Modifier masks follow the DOM convention: Alt = 1, Ctrl = 2, Meta = 4,
 //! Shift = 8 (see [`Modifiers`]).
 
-use serde_json::Value;
-
 use crate::connection::DEFAULT_COMMAND_TIMEOUT;
 use crate::error::Result;
 use crate::page::JugglerPage;
+use crate::protocol::commands;
 
 /// DOM modifier bit flags (event.modifiers).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -355,22 +354,17 @@ impl JugglerPage {
     }
 
     async fn dispatch_mouse(&self, event: MouseEventParams<'_>) -> Result<()> {
-        let params = serde_json::json!({
-            "type": event.event_type,
-            "button": event.button.code(),
-            "x": event.x,
-            "y": event.y,
-            "modifiers": event.modifiers.bits(),
-            "clickCount": event.click_count,
-            "buttons": event.buttons,
-        });
+        let command = commands::DispatchMouseEvent {
+            kind: event.event_type.to_string(),
+            button: event.button.code(),
+            x: event.x,
+            y: event.y,
+            modifiers: event.modifiers.bits(),
+            click_count: event.click_count,
+            buttons: event.buttons,
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.dispatchMouseEvent",
-                params,
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }
@@ -378,10 +372,9 @@ impl JugglerPage {
     /// Dispatches a tap (mobile-style) at the position.
     pub async fn tap(&self, x: f64, y: f64) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.dispatchTapEvent",
-                serde_json::json!({"x": x, "y": y, "modifiers": 0}),
+                &commands::DispatchTapEvent { x, y, modifiers: 0 },
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -394,24 +387,16 @@ impl JugglerPage {
         event_type: TouchEventType,
         points: &[TouchPoint],
     ) -> Result<bool> {
-        let params = serde_json::json!({
-            "type": event_type.as_str(),
-            "touchPoints": points,
-            "modifiers": 0,
-        });
+        let command = commands::DispatchTouchEvent {
+            kind: event_type.as_str().to_string(),
+            touch_points: points.to_vec(),
+            modifiers: 0,
+        };
         let result = self
             .connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.dispatchTouchEvent",
-                params,
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
-        Ok(result
-            .get("defaultPrevented")
-            .and_then(Value::as_bool)
-            .unwrap_or(false))
+        Ok(result.default_prevented)
     }
 
     /// Dispatches a wheel event (scroll).
@@ -430,21 +415,16 @@ impl JugglerPage {
         delta_z: f64,
         modifiers: Modifiers,
     ) -> Result<()> {
-        let params = serde_json::json!({
-            "x": x,
-            "y": y,
-            "deltaX": delta_x,
-            "deltaY": delta_y,
-            "deltaZ": delta_z,
-            "modifiers": modifiers.bits(),
-        });
+        let command = commands::DispatchWheelEvent {
+            x,
+            y,
+            delta_x,
+            delta_y,
+            delta_z,
+            modifiers: modifiers.bits(),
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.dispatchWheelEvent",
-                params,
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }
@@ -502,25 +482,18 @@ impl JugglerPage {
         descriptor: &KeyDescriptor,
         modifiers: Modifiers,
     ) -> Result<()> {
-        let mut params = serde_json::json!({
-            "type": event_type.as_str(),
-            "key": descriptor.key,
-            "keyCode": descriptor.key_code,
-            "location": descriptor.location,
-            "code": descriptor.code,
-            "repeat": descriptor.repeat,
-            "modifiers": modifiers.bits(),
-        });
-        if let Some(text) = &descriptor.text {
-            params["text"] = Value::String(text.clone());
-        }
+        let command = commands::DispatchKeyEvent {
+            kind: event_type.as_str().to_string(),
+            key: descriptor.key.clone(),
+            key_code: descriptor.key_code,
+            location: descriptor.location,
+            code: descriptor.code.clone(),
+            repeat: descriptor.repeat,
+            modifiers: modifiers.bits(),
+            text: descriptor.text.clone(),
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.dispatchKeyEvent",
-                params,
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }

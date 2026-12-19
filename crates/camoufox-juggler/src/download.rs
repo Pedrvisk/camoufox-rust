@@ -14,6 +14,8 @@
 
 use serde_json::Value;
 
+use crate::protocol::commands::{CancelDownload, DownloadOptions, SetDownloadOptions};
+
 /// What the browser should do with downloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadBehavior {
@@ -27,35 +29,27 @@ pub enum DownloadBehavior {
 pub(crate) fn download_options(
     browser_context_id: Option<&str>,
     behavior: Option<&DownloadBehavior>,
-) -> Value {
-    let mut params = serde_json::json!({});
-    if let Some(id) = browser_context_id {
-        params["browserContextId"] = Value::String(id.to_string());
+) -> SetDownloadOptions {
+    let download_options = behavior.map(|behavior| match behavior {
+        DownloadBehavior::SaveToDisk(dir) => DownloadOptions {
+            behavior: "saveToDisk".into(),
+            downloads_dir: Some(dir.clone()),
+        },
+        DownloadBehavior::Cancel => DownloadOptions {
+            behavior: "cancel".into(),
+            downloads_dir: None,
+        },
+    });
+    SetDownloadOptions {
+        browser_context_id: browser_context_id.map(str::to_string),
+        download_options,
     }
-    match behavior {
-        Some(DownloadBehavior::SaveToDisk(dir)) => {
-            params["downloadOptions"] = serde_json::json!({
-                "behavior": "saveToDisk",
-                "downloadsDir": dir,
-            });
-        }
-        Some(DownloadBehavior::Cancel) => {
-            params["downloadOptions"] = serde_json::json!({
-                "behavior": "cancel",
-            });
-        }
-        None => {
-            params["downloadOptions"] = Value::Null;
-        }
-    }
-    params
 }
 
 /// `Browser.cancelDownload` params.
-pub(crate) fn cancel_download(uuid: Option<&str>) -> Value {
-    match uuid {
-        Some(uuid) => serde_json::json!({"uuid": uuid}),
-        None => serde_json::json!({}),
+pub(crate) fn cancel_download(uuid: Option<&str>) -> CancelDownload {
+    CancelDownload {
+        uuid: uuid.map(str::to_string),
     }
 }
 
@@ -170,27 +164,29 @@ mod tests {
 
     #[test]
     fn builds_download_options() {
-        let params = download_options(
+        let params = serde_json::to_value(download_options(
             Some("ctx-1"),
             Some(&DownloadBehavior::SaveToDisk("/tmp/dl".into())),
-        );
+        ))
+        .unwrap();
         assert_eq!(params["browserContextId"], "ctx-1");
         assert_eq!(params["downloadOptions"]["behavior"], "saveToDisk");
         assert_eq!(params["downloadOptions"]["downloadsDir"], "/tmp/dl");
 
-        let params = download_options(None, Some(&DownloadBehavior::Cancel));
+        let params =
+            serde_json::to_value(download_options(None, Some(&DownloadBehavior::Cancel))).unwrap();
         assert!(params.get("browserContextId").is_none());
         assert_eq!(params["downloadOptions"]["behavior"], "cancel");
 
-        let params = download_options(None, None);
+        let params = serde_json::to_value(download_options(None, None)).unwrap();
         assert!(params["downloadOptions"].is_null());
     }
 
     #[test]
     fn builds_cancel_download_params() {
-        let params = cancel_download(Some("uuid-1"));
+        let params = serde_json::to_value(cancel_download(Some("uuid-1"))).unwrap();
         assert_eq!(params["uuid"], "uuid-1");
-        let params = cancel_download(None);
+        let params = serde_json::to_value(cancel_download(None)).unwrap();
         assert!(params.get("uuid").is_none());
     }
 

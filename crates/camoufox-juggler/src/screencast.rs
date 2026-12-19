@@ -10,11 +10,6 @@
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-/// `Page.startScreencast` params.
-pub(crate) fn start_screencast(width: u64, height: u64, quality: u64) -> Value {
-    serde_json::json!({ "width": width, "height": height, "quality": quality })
-}
-
 /// One captured frame.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ScreencastFrame {
@@ -77,14 +72,6 @@ impl ScreencastFrames {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn builds_start_params() {
-        let params = start_screencast(800, 600, 90);
-        assert_eq!(params["width"], 800);
-        assert_eq!(params["height"], 600);
-        assert_eq!(params["quality"], 90);
-    }
 
     #[test]
     fn decodes_frames() {

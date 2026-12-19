@@ -78,10 +78,13 @@ impl JugglerPage {
     /// [`JugglerPage::screencast_frames`] as long as the stream is held.
     pub async fn start_screencast(&self, width: u64, height: u64, quality: u64) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.startScreencast",
-                crate::screencast::start_screencast(width, height, quality),
+                &crate::protocol::commands::StartScreencast {
+                    width,
+                    height,
+                    quality,
+                },
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -91,10 +94,9 @@ impl JugglerPage {
     /// Stops the screencast.
     pub async fn stop_screencast(&self) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.stopScreencast",
-                serde_json::json!({}),
+                &crate::protocol::commands::StopScreencast {},
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;

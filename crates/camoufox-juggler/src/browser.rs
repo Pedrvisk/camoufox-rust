@@ -255,10 +255,9 @@ impl JugglerBrowser {
     /// default behavior.
     pub async fn set_download_options(&self, behavior: Option<&DownloadBehavior>) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 None,
-                "Browser.setDownloadOptions",
-                download::download_options(None, behavior),
+                &download::download_options(None, behavior),
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -269,10 +268,9 @@ impl JugglerBrowser {
     /// uuid is omitted.
     pub async fn cancel_download(&self, uuid: Option<&str>) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 None,
-                "Browser.cancelDownload",
-                download::cancel_download(uuid),
+                &download::cancel_download(uuid),
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -316,10 +314,9 @@ impl JugglerBrowser {
         permissions: &[crate::permission::Permission],
     ) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 None,
-                "Browser.grantPermissions",
-                crate::permission::grant(browser_context_id, origin, permissions),
+                &crate::permission::grant(browser_context_id, origin, permissions),
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -329,10 +326,9 @@ impl JugglerBrowser {
     /// Resets all granted permissions (`Browser.resetPermissions`).
     pub async fn reset_permissions(&self, browser_context_id: Option<&str>) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 None,
-                "Browser.resetPermissions",
-                crate::permission::reset(browser_context_id),
+                &crate::permission::reset(browser_context_id),
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
