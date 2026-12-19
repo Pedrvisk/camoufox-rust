@@ -21,7 +21,8 @@ async fn script_drives_a_real_browser() {
     let script = r##"
         config(#{ id: "live", timeout: "90s" });
         let page = browser.new_page();
-        page.navigate("data:text/html,<h1 id='t'>Hello</h1><input id='q'><a href='#1'>a</a><a href='#2'>b</a>");
+        // No '#' in the data: URL, it would start a fragment and cut the HTML.
+        page.navigate("data:text/html,<h1 id='t'>Hello</h1><input id='q'><a href='x1'>a</a><a href='x2'>b</a>");
         page.locator("#q").fill("typed");
         emit("value", page.locator("#q").input_value());
         emit("title", page.locator("#t").inner_text());

@@ -285,3 +285,21 @@ mod tests {
         assert_eq!(slots.len(), 5);
     }
 }
+#[cfg(test)]
+mod five_field_check {
+    #[test]
+    fn five_fields_start_at_minute() {
+        let c = crate::config::AutomationConfig {
+            schedule: Some("30 9 * * *".into()),
+            ..Default::default()
+        };
+        let s = c.schedule().unwrap();
+        let t = chrono::DateTime::parse_from_rfc3339("2026-12-19T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        assert_eq!(
+            s.next_after(t, None).unwrap().to_rfc3339(),
+            "2026-12-19T09:30:00+00:00"
+        );
+    }
+}

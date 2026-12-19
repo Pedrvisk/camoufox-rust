@@ -382,3 +382,48 @@ async fn missing_secret_is_a_clear_error() {
     let run = svc.run_now("s", RunOptions::default()).await.unwrap();
     assert!(run.error.unwrap().contains("camoufox auto secret set nope"));
 }
+
+/// Example name, vars pointed at the echo server, expected error.
+type Case = (
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    Option<&'static str>,
+);
+
+/// The example automations run end to end against the mock page.
+#[tokio::test(flavor = "multi_thread")]
+async fn example_automations_run_on_mock() {
+    let (svc, _) = setup();
+    let base = echo_server().await;
+    svc.set_secret("portal_password", "pw").await.unwrap();
+    svc.set_secret("api_token", "tok").await.unwrap();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/automation");
+    let cases: [Case; 6] = [
+        ("daily_screenshot", &[], None),
+        ("hello_http", &[("url", "")], None),
+        ("login_with_secret", &[], None),
+        ("cloudflare_check", &[], None),
+        ("scrape_to_api", &[("api", "")], None),
+        ("price_watch", &[("notify_url", "")], None),
+    ];
+    for (name, vars, expected_error) in cases {
+        let (record, _) = svc
+            .add_file(&dir.join(format!("{name}.rhai")))
+            .await
+            .unwrap();
+        let mut opts = RunOptions::default();
+        for (k, _) in vars {
+            opts.vars
+                .insert(k.to_string(), serde_json::Value::String(base.clone()));
+        }
+        let run = svc.run_now(&record.id, opts).await.unwrap();
+        match expected_error {
+            None => assert_eq!(run.status, RunStatus::Succeeded, "{name}: {:?}", run.error),
+            Some(text) => assert!(
+                run.error.as_deref().unwrap_or("").contains(text),
+                "{name}: {:?}",
+                run.error
+            ),
+        }
+    }
+}

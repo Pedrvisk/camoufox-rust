@@ -51,6 +51,10 @@ workspace.
   `--watch` keeps a folder of `.rhai` files in sync. A `daemon.lock` stops
   two daemons sharing one data directory, and runs cut off by a crash are
   marked `interrupted` on the next start.
+- Seven example automations in `examples/automation/` (API call, daily
+  screenshot, price watcher, Telegram post, login with a secret, scrape to
+  an API with multipart upload, Cloudflare check), each checked by the
+  tests, and a full guide in `crates/camoufox-automation/README.md`.
 
 ### Fixed
 
