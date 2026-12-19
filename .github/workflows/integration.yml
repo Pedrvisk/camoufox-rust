@@ -1,7 +1,8 @@
 name: Integration
 
-# Live tests against the real Camoufox browser. They are #[ignore]d in the
-# regular test run, so they only run here: nightly and on demand.
+# Live tests against the real Camoufox browser on Linux, macOS and Windows.
+# They are #[ignore]d in the regular test run, so they only run here:
+# nightly and on demand.
 on:
   schedule:
     - cron: "0 4 * * *"
@@ -12,8 +13,15 @@ env:
 
 jobs:
   integration:
-    name: Integration (ubuntu)
-    runs-on: ubuntu-latest
+    name: Integration (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      # One install location per runner, so the browser cache below hits.
+      CAMOUFOX_INSTALL_DIR: ${{ github.workspace }}/.camoufox-browser
     steps:
       - uses: actions/checkout@v4
 
@@ -33,10 +41,11 @@ jobs:
       - name: Cache Camoufox browser
         uses: actions/cache@v4
         with:
-          path: ~/.cache/camoufox
-          key: ${{ runner.os }}-camoufox-browser-v1
+          path: .camoufox-browser
+          key: ${{ runner.os }}-${{ runner.arch }}-camoufox-browser-v2
 
       - name: Install browser runtime libraries
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-0 libdbus-glib-1-2 libxt6 libasound2t64 xvfb

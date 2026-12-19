@@ -13,18 +13,8 @@ use camoufox::builder::{HeadlessMode, LaunchOptions};
 use camoufox_core::os::SupportedOs;
 use camoufox_juggler::cloudflare::{detect_challenge, CloudflareOptions, CloudflareOutcome};
 
-fn browser_installed() -> bool {
-    use std::path::PathBuf;
-    let install = std::env::var_os("CAMOUFOX_INSTALL_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            home.join(".cache").join("camoufox")
-        });
-    install.join("camoufox-bin").exists() || install.join("camoufox").exists()
-}
+mod common;
+use common::browser_installed;
 
 fn test_options() -> LaunchOptions {
     LaunchOptions {
