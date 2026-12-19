@@ -58,6 +58,9 @@ jobs:
       - name: Run ignored (live) tests
         run: cargo test --workspace --no-fail-fast -- --ignored
 
+      - name: Run live automation tests (camoufox auto run / serve)
+        run: cargo test -p camoufox-cli --features automation --test auto_live -- --ignored
+
       - name: Run the self-contained examples
         run: |
           cargo run --example frames
