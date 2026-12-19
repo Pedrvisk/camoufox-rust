@@ -226,7 +226,7 @@ impl JugglerPage {
             serde_json::to_string(selector)?
         );
         let result = self.evaluate_remote_object_in(frame, &expression).await?;
-        let Some(object_id) = crate::dom::object_id_of(&result)? else {
+        let Some(object_id) = result.object_id else {
             return Ok(None);
         };
         let description = self.describe_node_in(frame, &object_id).await?;

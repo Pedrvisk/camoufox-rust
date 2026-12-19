@@ -845,8 +845,14 @@ Items marked ✅ are done.
 - ✅ **`page.rs`:** split into `page/` modules (navigation, runtime, DOM,
   network, media, dialogs) around a core with the page state and its event
   loop; the public API is unchanged.
-- **Typed protocol:** serde structs for params and results instead of
-  `serde_json::Value`.
+- ✅ **Typed protocol:** `protocol::commands` (a `Command` trait plus serde
+  params/results, sent with `Connection::call`) and `protocol::events`
+  (decoded with `Event::decode`). Navigation, evaluation, DOM geometry,
+  page/context setup, proxy, viewport, screenshots, headers and response
+  bodies are typed, as are the frame, navigation, context and dialog
+  events behind the page state. Rarer commands (input dispatch,
+  screencast, permissions, downloads…) still use `send_command` and can
+  move over one at a time.
 - ✅ **Errors:** `JugglerError::Command { method, message, data }`,
   `Evaluation { message, value }` and `Timeout { operation, after }` plus
   `is_timeout()`, `is_stale_context()` and `method()` helpers, instead of

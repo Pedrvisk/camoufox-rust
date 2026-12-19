@@ -1,17 +1,16 @@
 //! Media and viewport: screenshots, screencast, emulation, viewport and zoom.
 
 use super::*;
+use crate::protocol::commands::{BringToFront, Rect, Screenshot, SetViewportSize, Size};
 
 impl JugglerPage {
     /// Sets the viewport size.
     pub async fn set_viewport(&self, width: u32, height: u32) -> Result<()> {
+        let command = SetViewportSize {
+            viewport_size: Some(Size { width, height }),
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.setViewportSize",
-                protocol::viewport_size(width, height),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }
@@ -19,10 +18,9 @@ impl JugglerPage {
     /// Brings the page to the front.
     pub async fn bring_to_front(&self) -> Result<()> {
         self.connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.bringToFront",
-                serde_json::json!({}),
+                &BringToFront {},
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
@@ -41,22 +39,23 @@ impl JugglerPage {
             .await?;
         let width = dims.get("w").and_then(Value::as_f64).unwrap_or(1280.0);
         let height = dims.get("h").and_then(Value::as_f64).unwrap_or(720.0);
-        let result = self
+        let command = Screenshot {
+            mime_type: mime.to_string(),
+            clip: Rect {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            },
+        };
+        let data = self
             .connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.screenshot",
-                protocol::screenshot(mime, 0.0, 0.0, width, height),
-                Duration::from_secs(30),
-            )
-            .await?;
-        let data = result
-            .get("data")
-            .and_then(Value::as_str)
-            .ok_or_else(|| JugglerError::Protocol("screenshot returned no data".into()))?;
+            .call(Some(&self.session_id), &command, Duration::from_secs(30))
+            .await?
+            .data;
         use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD
-            .decode(data)
+            .decode(&data)
             .map_err(|e| JugglerError::Protocol(format!("screenshot base64: {e}")))?;
         tokio::fs::write(path, bytes)
             .await
@@ -146,13 +145,11 @@ impl JugglerPage {
     /// The browser window is resized to fit; CSS `@viewport`/media
     /// queries observe the new size.
     pub async fn set_viewport_size(&self, width: u32, height: u32) -> Result<()> {
+        let command = SetViewportSize {
+            viewport_size: Some(Size { width, height }),
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.setViewportSize",
-                protocol::viewport_size(width, height),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }
@@ -160,13 +157,11 @@ impl JugglerPage {
     /// Removes the viewport override: the window returns to its natural
     /// size (`Page.setViewportSize` with `null`).
     pub async fn reset_viewport(&self) -> Result<()> {
+        let command = SetViewportSize {
+            viewport_size: None,
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.setViewportSize",
-                serde_json::json!({"viewportSize": null}),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }

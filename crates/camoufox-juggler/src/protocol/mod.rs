@@ -1,10 +1,15 @@
 //! Wire protocol types (JSON messages over the NUL-delimited pipe).
 //!
 //! Reference: `chrome://juggler/content/protocol/Protocol.js` inside the
-//! Camoufox/Firefox omni.ja. Only the subset used by this driver is typed;
-//! everything else stays a raw [`serde_json::Value`].
+//! Camoufox/Firefox omni.ja. [`commands`] types the params and results of
+//! the commands this driver relies on and [`events`] the page events that
+//! drive its state; anything else can still be sent and read as raw
+//! [`serde_json::Value`]s.
 
 use serde_json::Value;
+
+pub mod commands;
+pub mod events;
 
 /// Root-session id (commands without a `sessionId` field).
 pub const ROOT_SESSION: &str = "";
@@ -34,6 +39,22 @@ pub struct Event {
     pub params: Value,
     /// Session the event belongs to (root session when absent).
     pub session_id: String,
+}
+
+impl Event {
+    /// Decodes the payload as `E` when the event is `E::METHOD`.
+    pub fn decode<E: events::ProtocolEvent>(&self) -> Option<E> {
+        if self.method != E::METHOD {
+            return None;
+        }
+        match serde_json::from_value(self.params.clone()) {
+            Ok(event) => Some(event),
+            Err(error) => {
+                tracing::debug!(method = E::METHOD, %error, "malformed event");
+                None
+            }
+        }
+    }
 }
 
 /// Extracts the error payload of a response, when present.
@@ -71,91 +92,6 @@ pub fn response_result(response: &Value) -> Value {
     response.get("result").cloned().unwrap_or(Value::Null)
 }
 
-// ---------------------------------------------------------------------------
-// Typed params for the commands this driver issues
-// ---------------------------------------------------------------------------
-
-/// `Browser.enable` params.
-pub fn browser_enable(attach_to_default_context: bool, user_prefs: &[(String, Value)]) -> Value {
-    serde_json::json!({
-        "attachToDefaultContext": attach_to_default_context,
-        "userPrefs": user_prefs
-            .iter()
-            .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
-            .collect::<Vec<_>>(),
-    })
-}
-
-/// `Browser.setBrowserProxy` / `Browser.setContextProxy` params.
-pub fn proxy_options(
-    browser_context_id: Option<&str>,
-    proxy_type: &str,
-    host: &str,
-    port: u16,
-    username: Option<&str>,
-    password: Option<&str>,
-    bypass: &[String],
-) -> Value {
-    let mut params = serde_json::json!({
-        "type": proxy_type,
-        "host": host,
-        "port": port,
-        "bypass": bypass,
-    });
-    if let Some(id) = browser_context_id {
-        params["browserContextId"] = Value::String(id.to_string());
-    }
-    if let Some(username) = username {
-        params["username"] = Value::String(username.to_string());
-    }
-    if let Some(password) = password {
-        params["password"] = Value::String(password.to_string());
-    }
-    params
-}
-
-/// Encodes header pairs as the protocol's `HTTPHeader` list
-/// (`[{name, value}, …]`), used by `setExtraHTTPHeaders`.
-pub fn http_headers(headers: &[(String, String)]) -> Value {
-    Value::Array(
-        headers
-            .iter()
-            .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
-            .collect(),
-    )
-}
-
-/// `Page.navigate` params.
-pub fn navigate(frame_id: &str, url: &str, referer: Option<&str>) -> Value {
-    let mut params = serde_json::json!({"frameId": frame_id, "url": url});
-    if let Some(referer) = referer {
-        params["referer"] = Value::String(referer.to_string());
-    }
-    params
-}
-
-/// `Runtime.evaluate` params.
-pub fn evaluate(execution_context_id: &str, expression: &str, return_by_value: bool) -> Value {
-    serde_json::json!({
-        "executionContextId": execution_context_id,
-        "expression": expression,
-        "returnByValue": return_by_value,
-    })
-}
-
-/// `Page.setViewportSize` params.
-pub fn viewport_size(width: u32, height: u32) -> Value {
-    serde_json::json!({"viewportSize": {"width": width, "height": height}})
-}
-
-/// `Page.screenshot` params.
-pub fn screenshot(mime_type: &str, x: f64, y: f64, width: f64, height: f64) -> Value {
-    serde_json::json!({
-        "mimeType": mime_type,
-        "clip": {"x": x, "y": y, "width": width, "height": height},
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,12 +109,23 @@ mod tests {
 
     #[test]
     fn http_headers_are_name_value_objects() {
-        let headers = http_headers(&[("X-Test".into(), "1".into())]);
+        let headers = commands::HttpHeader::from_pairs(&[("X-Test".into(), "1".into())]);
         assert_eq!(
-            headers,
+            serde_json::to_value(headers).unwrap(),
             serde_json::json!([{"name": "X-Test", "value": "1"}])
         );
-        assert_eq!(http_headers(&[]), serde_json::json!([]));
+    }
+
+    #[test]
+    fn events_decode_by_method() {
+        let event = Event {
+            method: "Runtime.executionContextCreated".into(),
+            params: serde_json::json!({"executionContextId": "c1", "auxData": {"frameId": "f1"}}),
+            session_id: "s".into(),
+        };
+        let created = event.decode::<events::ExecutionContextCreated>().unwrap();
+        assert_eq!(created.aux_data.frame_id.as_deref(), Some("f1"));
+        assert!(event.decode::<events::FrameAttached>().is_none());
     }
 
     #[test]

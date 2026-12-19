@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use std::time::Duration;
-use tracing::Instrument;
 
 use serde_json::Value;
 use tokio::sync::mpsc;
+use tracing::Instrument;
 
 use camoufox::builder::PreparedLaunch;
 use camoufox::builder::ProxyConfig;
@@ -16,7 +16,7 @@ use crate::connection::{Connection, DEFAULT_COMMAND_TIMEOUT};
 use crate::download::{self, DownloadBehavior, DownloadEvent, DownloadEvents};
 use crate::error::{JugglerError, Result};
 use crate::page::JugglerPage;
-use crate::protocol;
+use crate::protocol::{self, commands};
 
 type DownloadSubscribers =
     Arc<std::sync::Mutex<Vec<tokio::sync::mpsc::UnboundedSender<DownloadEvent>>>>;
@@ -312,17 +312,12 @@ impl JugglerBrowser {
         browser_context_id: Option<&str>,
         headers: &[(String, String)],
     ) -> Result<()> {
-        let mut params = serde_json::json!({"headers": protocol::http_headers(headers)});
-        if let Some(id) = browser_context_id {
-            params["browserContextId"] = Value::String(id.to_string());
-        }
+        let command = commands::SetContextExtraHttpHeaders {
+            browser_context_id: browser_context_id.map(str::to_string),
+            headers: commands::HttpHeader::from_pairs(headers),
+        };
         self.connection
-            .send_command(
-                None,
-                "Browser.setExtraHTTPHeaders",
-                params,
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(None, &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }
@@ -369,47 +364,27 @@ impl JugglerBrowser {
 
     /// `Browser.getInfo` → `(version, userAgent)`.
     pub async fn info(&self) -> Result<(String, String)> {
-        let result = self
+        let info = self
             .connection
-            .send_command(
-                None,
-                "Browser.getInfo",
-                serde_json::json!({}),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(None, &commands::GetInfo {}, DEFAULT_COMMAND_TIMEOUT)
             .await?;
-        let version = result
-            .get("version")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let user_agent = result
-            .get("userAgent")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        Ok((version, user_agent))
+        Ok((info.version, info.user_agent))
     }
 
     /// Configures the browser-level proxy (credentials supported natively —
     /// no extension needed: Juggler answers the proxy auth prompts itself).
     pub async fn set_browser_proxy(&self, proxy: &ProxyConfig) -> Result<()> {
         let parsed = proxy.endpoint()?;
+        let command = commands::SetBrowserProxy {
+            kind: parsed.scheme.firefox_type().to_string(),
+            host: parsed.host,
+            port: parsed.port,
+            bypass: proxy.bypass_list(),
+            username: parsed.username,
+            password: parsed.password,
+        };
         self.connection
-            .send_command(
-                None,
-                "Browser.setBrowserProxy",
-                protocol::proxy_options(
-                    None,
-                    parsed.scheme.firefox_type(),
-                    &parsed.host,
-                    parsed.port,
-                    parsed.username.as_deref(),
-                    parsed.password.as_deref(),
-                    &proxy.bypass_list(),
-                ),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(None, &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }
@@ -428,37 +403,28 @@ impl JugglerBrowser {
         } else {
             let context = self
                 .connection
-                .send_command(
+                .call(
                     None,
-                    "Browser.createBrowserContext",
-                    serde_json::json!({"removeOnDetach": true}),
+                    &commands::CreateBrowserContext {
+                        remove_on_detach: true,
+                    },
                     DEFAULT_COMMAND_TIMEOUT,
                 )
                 .await?;
-            context
-                .get("browserContextId")
-                .and_then(Value::as_str)
-                .map(str::to_string)
+            Some(context.browser_context_id)
         };
 
-        let mut new_page_params = serde_json::json!({});
-        if let Some(id) = &browser_context_id {
-            new_page_params["browserContextId"] = Value::String(id.clone());
-        }
-        let new_page = self
+        let target_id = self
             .connection
-            .send_command(
+            .call(
                 None,
-                "Browser.newPage",
-                new_page_params,
+                &commands::NewPage {
+                    browser_context_id: browser_context_id.clone(),
+                },
                 DEFAULT_COMMAND_TIMEOUT,
             )
-            .await?;
-        let target_id = new_page
-            .get("targetId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| JugglerError::Protocol("newPage returned no targetId".into()))?
-            .to_string();
+            .await?
+            .target_id;
 
         // Wait for the attachedToTarget event carrying our target's session
         // (it may arrive before or after the newPage response).

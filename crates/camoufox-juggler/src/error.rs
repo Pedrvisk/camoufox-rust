@@ -113,15 +113,11 @@ impl JugglerError {
             || message.contains("not found")
     }
 
-    /// Decodes a `Runtime.evaluate` `exceptionDetails` object.
-    pub(crate) fn from_exception(details: &Value) -> Self {
+    /// Converts `Runtime.evaluate`'s `exceptionDetails`.
+    pub(crate) fn from_exception(details: crate::protocol::commands::ExceptionDetails) -> Self {
         Self::Evaluation {
-            message: details
-                .get("text")
-                .and_then(Value::as_str)
-                .unwrap_or("exception")
-                .to_string(),
-            value: details.get("value").cloned().filter(|v| !v.is_null()),
+            message: details.text.unwrap_or_else(|| "exception".into()),
+            value: details.value.filter(|v| !v.is_null()),
         }
     }
 }
@@ -161,10 +157,13 @@ mod tests {
         assert_eq!(timeout.to_string(), "timeout after 3s: load event");
         assert!(!timeout.is_stale_context());
 
-        let thrown = JugglerError::from_exception(&serde_json::json!({
-            "text": "Error: boom",
-            "value": {"message": "boom"},
-        }));
+        let thrown = JugglerError::from_exception(
+            serde_json::from_value(serde_json::json!({
+                "text": "Error: boom",
+                "value": {"message": "boom"},
+            }))
+            .unwrap(),
+        );
         assert!(matches!(
             &thrown,
             JugglerError::Evaluation { value: Some(_), .. }

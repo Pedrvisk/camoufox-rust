@@ -403,13 +403,11 @@ impl JugglerPage {
         if text.is_empty() {
             return Ok(());
         }
+        let command = crate::protocol::commands::InsertText {
+            text: text.to_string(),
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.insertText",
-                serde_json::json!({"text": text}),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }

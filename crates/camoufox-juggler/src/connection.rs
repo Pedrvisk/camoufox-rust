@@ -139,6 +139,23 @@ impl Connection {
         }
     }
 
+    /// Sends a typed command (see [`protocol::commands`]) and decodes its
+    /// result.
+    pub async fn call<C: protocol::commands::Command>(
+        &self,
+        session_id: Option<&str>,
+        command: &C,
+        timeout: Duration,
+    ) -> Result<C::Response> {
+        let params = serde_json::to_value(command)?;
+        let result = self
+            .send_command(session_id, C::METHOD, params, timeout)
+            .await?;
+        serde_json::from_value(result).map_err(|error| {
+            JugglerError::Protocol(format!("{}: unexpected result: {error}", C::METHOD))
+        })
+    }
+
     /// Sends a command without waiting for (or registering) its response.
     ///
     /// Used for `Browser.close`, whose response is dropped by the browser

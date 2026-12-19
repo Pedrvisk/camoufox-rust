@@ -1,6 +1,8 @@
 //! DOM: element lookup, content quads, scrolling and node adoption.
 
 use super::*;
+use crate::dom::{NodeDescription, Quad};
+use crate::protocol::commands::{AdoptNode, DescribeNode, GetContentQuads, ScrollIntoViewIfNeeded};
 
 impl JugglerPage {
     /// Evaluates a CSS selector and returns the element's remote object
@@ -14,8 +16,7 @@ impl JugglerPage {
             "document.querySelector({})",
             serde_json::to_string(selector)?
         );
-        let result = self.evaluate_remote_object(&expression).await?;
-        crate::dom::object_id_of(&result)
+        Ok(self.evaluate_remote_object(&expression).await?.object_id)
     }
 
     /// Content quads of an element by object id (`Page.getContentQuads`).
@@ -23,7 +24,7 @@ impl JugglerPage {
     /// Quads describe the element's layout box — possibly transformed or
     /// rotated; see [`crate::dom::Quad::bounding_box`] and
     /// [`crate::dom::Quad::center`] for click targeting.
-    pub async fn content_quads(&self, object_id: &str) -> Result<Vec<crate::dom::Quad>> {
+    pub async fn content_quads(&self, object_id: &str) -> Result<Vec<Quad>> {
         self.content_quads_in(None, object_id).await
     }
 
@@ -33,23 +34,21 @@ impl JugglerPage {
         &self,
         frame: Option<&str>,
         object_id: &str,
-    ) -> Result<Vec<crate::dom::Quad>> {
-        let frame_id = self.resolve_frame(frame)?;
+    ) -> Result<Vec<Quad>> {
+        let command = GetContentQuads {
+            frame_id: self.resolve_frame(frame)?,
+            object_id: object_id.to_string(),
+        };
         let result = self
             .connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.getContentQuads",
-                serde_json::json!({"frameId": frame_id, "objectId": object_id}),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
-        crate::dom::decode_quads(&result)
+        Ok(result.quads)
     }
 
     /// Content quads of the first element matching `selector`
     /// (`None` when the selector matches nothing).
-    pub async fn element_quads(&self, selector: &str) -> Result<Option<Vec<crate::dom::Quad>>> {
+    pub async fn element_quads(&self, selector: &str) -> Result<Option<Vec<Quad>>> {
         match self.query_object_id(selector).await? {
             Some(object_id) => Ok(Some(self.content_quads(&object_id).await?)),
             None => Ok(None),
@@ -68,21 +67,19 @@ impl JugglerPage {
         frame: Option<&str>,
         object_id: &str,
     ) -> Result<()> {
-        let frame_id = self.resolve_frame(frame)?;
+        let command = ScrollIntoViewIfNeeded {
+            frame_id: self.resolve_frame(frame)?,
+            object_id: object_id.to_string(),
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.scrollIntoViewIfNeeded",
-                serde_json::json!({"frameId": frame_id, "objectId": object_id}),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }
 
     /// Describes a node (`Page.describeNode`): which frame owns it and,
     /// for iframes, the content frame id.
-    pub async fn describe_node(&self, object_id: &str) -> Result<crate::dom::NodeDescription> {
+    pub async fn describe_node(&self, object_id: &str) -> Result<NodeDescription> {
         self.describe_node_in(None, object_id).await
     }
 
@@ -91,18 +88,14 @@ impl JugglerPage {
         &self,
         frame: Option<&str>,
         object_id: &str,
-    ) -> Result<crate::dom::NodeDescription> {
-        let frame_id = self.resolve_frame(frame)?;
-        let result = self
-            .connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.describeNode",
-                serde_json::json!({"frameId": frame_id, "objectId": object_id}),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
-            .await?;
-        Ok(crate::dom::decode_node_description(&result))
+    ) -> Result<NodeDescription> {
+        let command = DescribeNode {
+            frame_id: self.resolve_frame(frame)?,
+            object_id: object_id.to_string(),
+        };
+        self.connection
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
+            .await
     }
 
     /// Adopts a node into another execution context (`Page.adoptNode`),
@@ -112,25 +105,15 @@ impl JugglerPage {
         object_id: &str,
         to_execution_context: &str,
     ) -> Result<Option<String>> {
-        let frame_id = self
-            .main_frame_id()
-            .ok_or_else(|| JugglerError::Protocol("no main frame".into()))?;
+        let command = AdoptNode {
+            frame_id: self.resolve_frame(None)?,
+            object_id: object_id.to_string(),
+            execution_context_id: to_execution_context.to_string(),
+        };
         let result = self
             .connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.adoptNode",
-                serde_json::json!({
-                    "frameId": frame_id,
-                    "objectId": object_id,
-                    "executionContextId": to_execution_context,
-                }),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
-        Ok(result
-            .pointer("/remoteObject/objectId")
-            .and_then(Value::as_str)
-            .map(str::to_string))
+        Ok(result.remote_object.and_then(|object| object.object_id))
     }
 }

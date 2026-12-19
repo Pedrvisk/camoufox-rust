@@ -32,17 +32,13 @@ impl FileChooser {
             .iter()
             .map(|path| path.as_ref().to_string_lossy().into_owned())
             .collect();
+        let command = crate::protocol::commands::SetFileInputFiles {
+            frame_id: self.frame_id.clone(),
+            object_id: self.object_id.clone(),
+            files,
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.setFileInputFiles",
-                serde_json::json!({
-                    "frameId": self.frame_id,
-                    "objectId": self.object_id,
-                    "files": files,
-                }),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }

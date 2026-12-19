@@ -1,6 +1,7 @@
 //! Navigation: `goto`, `navigate` and `reload`.
 
 use super::*;
+use crate::protocol::commands::{Navigate, Reload};
 
 impl JugglerPage {
     /// Navigates the main frame to `url` and waits for the load event.
@@ -21,19 +22,19 @@ impl JugglerPage {
             .main_frame_id()
             .ok_or_else(|| JugglerError::Protocol("main frame disappeared".into()))?;
 
-        let result = self
+        let navigation_id = self
             .connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.navigate",
-                protocol::navigate(&main_frame, url, None),
+                &Navigate {
+                    frame_id: main_frame.clone(),
+                    url: url.to_string(),
+                    referer: None,
+                },
                 DEFAULT_COMMAND_TIMEOUT,
             )
-            .await?;
-        let navigation_id = result
-            .get("navigationId")
-            .and_then(Value::as_str)
-            .map(str::to_string);
+            .await?
+            .navigation_id;
 
         // Wait for our navigation to commit (or a same-document navigation).
         self.wait_until(
@@ -101,19 +102,19 @@ impl JugglerPage {
             .main_frame_id()
             .ok_or_else(|| JugglerError::Protocol("main frame disappeared".into()))?;
 
-        let result = self
+        let navigation_id = self
             .connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.navigate",
-                protocol::navigate(&main_frame, url, None),
+                &Navigate {
+                    frame_id: main_frame.clone(),
+                    url: url.to_string(),
+                    referer: None,
+                },
                 DEFAULT_COMMAND_TIMEOUT,
             )
-            .await?;
-        let navigation_id = result
-            .get("navigationId")
-            .and_then(Value::as_str)
-            .map(str::to_string);
+            .await?
+            .navigation_id;
 
         // Wait for our navigation to commit (or a same-document navigation).
         self.wait_until(
@@ -139,12 +140,7 @@ impl JugglerPage {
     #[tracing::instrument(level = "debug", parent = &self.span, skip(self))]
     pub async fn reload(&self) -> Result<()> {
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Page.reload",
-                serde_json::json!({}),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &Reload {}, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }

@@ -17,7 +17,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::connection::{Connection, DEFAULT_COMMAND_TIMEOUT};
 use crate::error::{JugglerError, Result};
-use crate::protocol;
+use crate::protocol::events;
 
 mod dialogs;
 mod dom;
@@ -190,14 +190,16 @@ impl JugglerPage {
         let params = &event.params;
         match event.method.as_str() {
             "Page.frameAttached" => {
-                let frame_id = str_field(params, "frameId");
-                let parent = str_field_opt(params, "parentFrameId");
-                if let Some(frame_id) = frame_id {
-                    self.state.frames.lock().unwrap().insert(frame_id, parent);
+                if let Some(attached) = event.decode::<events::FrameAttached>() {
+                    self.state
+                        .frames
+                        .lock()
+                        .unwrap()
+                        .insert(attached.frame_id, attached.parent_frame_id);
                 }
             }
             "Page.frameDetached" => {
-                if let Some(frame_id) = str_field(params, "frameId") {
+                if let Some(events::FrameDetached { frame_id }) = event.decode() {
                     self.state.frames.lock().unwrap().remove(&frame_id);
                     self.state.urls.lock().unwrap().remove(&frame_id);
                     self.state
@@ -208,9 +210,15 @@ impl JugglerPage {
                 }
             }
             "Page.navigationCommitted" => {
-                let frame_id = str_field(params, "frameId").unwrap_or_default();
-                let url = str_field(params, "url").unwrap_or_default();
-                let navigation_id = str_field_opt(params, "navigationId").unwrap_or_default();
+                let Some(events::NavigationCommitted {
+                    frame_id,
+                    url,
+                    navigation_id,
+                }) = event.decode()
+                else {
+                    return;
+                };
+                let navigation_id = navigation_id.unwrap_or_default();
                 // Unknown frame committing → main frame (Playwright's
                 // FrameTree heuristic).
                 {
@@ -247,33 +255,32 @@ impl JugglerPage {
                 );
             }
             "Page.sameDocumentNavigation" => {
-                let frame_id = str_field(params, "frameId").unwrap_or_default();
-                let url = str_field(params, "url").unwrap_or_default();
-                self.state.urls.lock().unwrap().insert(frame_id, url);
+                if let Some(events::SameDocumentNavigation { frame_id, url }) = event.decode() {
+                    self.state.urls.lock().unwrap().insert(frame_id, url);
+                }
             }
             "Page.eventFired" => {
-                let frame_id = str_field(params, "frameId").unwrap_or_default();
-                let name = str_field(params, "name").unwrap_or_default();
-                push_capped(
-                    &mut self.state.lifecycle.lock().unwrap(),
-                    (seq, frame_id, name),
-                );
+                if let Some(events::EventFired { frame_id, name }) = event.decode() {
+                    push_capped(
+                        &mut self.state.lifecycle.lock().unwrap(),
+                        (seq, frame_id, name),
+                    );
+                }
             }
             "Runtime.executionContextCreated" => {
-                let context_id = str_field(params, "executionContextId");
-                let frame_id = params
-                    .pointer("/auxData/frameId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                if let Some(context_id) = context_id {
+                if let Some(created) = event.decode::<events::ExecutionContextCreated>() {
+                    let context_id = created.execution_context_id;
+                    let frame_id = created.aux_data.frame_id.unwrap_or_default();
                     let mut contexts = self.state.contexts.lock().unwrap();
                     contexts.retain(|(id, _)| id != &context_id);
                     contexts.push((context_id, frame_id));
                 }
             }
             "Runtime.executionContextDestroyed" => {
-                if let Some(context_id) = str_field(params, "executionContextId") {
+                if let Some(events::ExecutionContextDestroyed {
+                    execution_context_id: context_id,
+                }) = event.decode()
+                {
                     self.state
                         .contexts
                         .lock()
@@ -285,11 +292,14 @@ impl JugglerPage {
                 self.state.contexts.lock().unwrap().clear();
             }
             "Page.dialogOpened" => {
+                let Some(opened) = event.decode::<events::DialogOpened>() else {
+                    return;
+                };
                 let dialog = Dialog {
-                    id: str_field(params, "dialogId").unwrap_or_default(),
-                    kind: str_field(params, "type").unwrap_or_default(),
-                    message: str_field(params, "message").unwrap_or_default(),
-                    default_value: str_field_opt(params, "defaultValue"),
+                    id: opened.dialog_id,
+                    kind: opened.kind,
+                    message: opened.message,
+                    default_value: opened.default_value,
                 };
                 self.state
                     .dialogs
@@ -482,10 +492,11 @@ impl JugglerPage {
     pub async fn close(&self) -> Result<()> {
         let _ = self
             .connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Page.close",
-                serde_json::json!({"runBeforeUnload": false}),
+                &crate::protocol::commands::ClosePage {
+                    run_before_unload: false,
+                },
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await;
@@ -512,10 +523,6 @@ impl JugglerPage {
 
 fn str_field(params: &Value, key: &str) -> Option<String> {
     params.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
-fn str_field_opt(params: &Value, key: &str) -> Option<String> {
-    str_field(params, key)
 }
 
 #[cfg(test)]

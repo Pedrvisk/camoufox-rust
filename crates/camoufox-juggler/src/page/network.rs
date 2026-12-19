@@ -161,13 +161,11 @@ impl JugglerPage {
     /// them. Context-wide headers come from
     /// [`crate::browser::JugglerBrowser::set_extra_http_headers`].
     pub async fn set_extra_http_headers(&self, headers: &[(String, String)]) -> Result<()> {
+        let command = crate::protocol::commands::SetExtraHttpHeaders {
+            headers: crate::protocol::commands::HttpHeader::from_pairs(headers),
+        };
         self.connection
-            .send_command(
-                Some(&self.session_id),
-                "Network.setExtraHTTPHeaders",
-                serde_json::json!({"headers": protocol::http_headers(headers)}),
-                DEFAULT_COMMAND_TIMEOUT,
-            )
+            .call(Some(&self.session_id), &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
     }

@@ -67,17 +67,22 @@ async fn launch_inner(options: &LaunchOptions) -> Result<JugglerBrowser> {
 
     // Browser.enable with the resolved user prefs (bool/number/string only —
     // the protocol rejects other types; user.js already covers the rest).
-    let user_prefs: Vec<(String, serde_json::Value)> = prepared
+    let user_prefs = prepared
         .firefox_user_prefs
         .iter()
         .filter(|(_, value)| value.is_boolean() || value.is_number() || value.is_string())
-        .map(|(name, value)| (name.clone(), value.clone()))
+        .map(|(name, value)| crate::protocol::commands::UserPref {
+            name: name.clone(),
+            value: value.clone(),
+        })
         .collect();
     connection2
-        .send_command(
+        .call(
             None,
-            "Browser.enable",
-            crate::protocol::browser_enable(persistent, &user_prefs),
+            &crate::protocol::commands::Enable {
+                attach_to_default_context: persistent,
+                user_prefs,
+            },
             Duration::from_secs(30),
         )
         .await?;

@@ -13,7 +13,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::connection::{Connection, DEFAULT_COMMAND_TIMEOUT};
 use crate::error::{JugglerError, Result};
-use crate::protocol::Event;
+use crate::protocol::{commands, Event};
 
 /// A network request observed by the browser.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -346,10 +346,9 @@ pub(crate) async fn set_request_interception(
     enabled: bool,
 ) -> Result<()> {
     connection
-        .send_command(
+        .call(
             Some(session_id),
-            "Network.setRequestInterception",
-            serde_json::json!({"enabled": enabled}),
+            &commands::SetRequestInterception { enabled },
             DEFAULT_COMMAND_TIMEOUT,
         )
         .await?;
@@ -373,29 +372,22 @@ pub(crate) async fn get_response_body(
     request_id: &str,
 ) -> Result<Vec<u8>> {
     let result = connection
-        .send_command(
+        .call(
             Some(session_id),
-            "Network.getResponseBody",
-            serde_json::json!({"requestId": request_id}),
+            &commands::GetResponseBody {
+                request_id: request_id.to_string(),
+            },
             DEFAULT_COMMAND_TIMEOUT,
         )
         .await?;
-    if result
-        .get("evicted")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    if result.evicted {
         return Err(JugglerError::Protocol(
             "response body was evicted from the cache".into(),
         ));
     }
     use base64::Engine;
-    let body = result
-        .get("base64body")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
     base64::engine::general_purpose::STANDARD
-        .decode(body)
+        .decode(result.base64body)
         .map_err(|e| JugglerError::Protocol(format!("response body base64: {e}")))
 }
 

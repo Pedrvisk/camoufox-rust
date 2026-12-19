@@ -1,6 +1,7 @@
 //! JavaScript runtime: execution contexts, evaluation, init scripts, console and bindings.
 
 use super::*;
+use crate::protocol::commands::{Evaluate, RemoteObject};
 
 impl JugglerPage {
     /// Returns a usable execution context for `frame` (the main frame when
@@ -84,14 +85,14 @@ impl JugglerPage {
         timeout: Duration,
     ) -> Result<Value> {
         let context = self.execution_context(frame).await?;
+        let evaluate = |context: &str| Evaluate {
+            execution_context_id: context.to_string(),
+            expression: expression.to_string(),
+            return_by_value: true,
+        };
         let result = self
             .connection
-            .send_command(
-                Some(&self.session_id),
-                "Runtime.evaluate",
-                protocol::evaluate(&context, expression, true),
-                timeout,
-            )
+            .call(Some(&self.session_id), &evaluate(&context), timeout)
             .await;
         let result = match result {
             Ok(result) => result,
@@ -114,27 +115,22 @@ impl JugglerPage {
                     return Err(error);
                 }
                 self.connection
-                    .send_command(
-                        Some(&self.session_id),
-                        "Runtime.evaluate",
-                        protocol::evaluate(&fresh, expression, true),
-                        timeout,
-                    )
+                    .call(Some(&self.session_id), &evaluate(&fresh), timeout)
                     .await?
             }
             Err(e) => return Err(e),
         };
 
-        if let Some(details) = result.get("exceptionDetails") {
+        if let Some(details) = result.exception_details {
             return Err(JugglerError::from_exception(details));
         }
         let remote = result
-            .get("result")
-            .ok_or_else(|| JugglerError::Protocol("missing result".into()))?;
-        if let Some(unserializable) = remote.get("unserializableValue").and_then(Value::as_str) {
-            return Ok(Value::String(unserializable.to_string()));
+            .result
+            .ok_or_else(|| JugglerError::Protocol("Runtime.evaluate: missing result".into()))?;
+        if let Some(unserializable) = remote.unserializable_value {
+            return Ok(Value::String(unserializable));
         }
-        Ok(remote.get("value").cloned().unwrap_or(Value::Null))
+        Ok(remote.value.unwrap_or(Value::Null))
     }
 
     /// The fully-rendered HTML of the page.
@@ -160,7 +156,7 @@ impl JugglerPage {
 
     /// Evaluates an expression keeping the result as a remote object
     /// (`returnByValue: false`); returns the raw protocol result.
-    pub(crate) async fn evaluate_remote_object(&self, expression: &str) -> Result<Value> {
+    pub(crate) async fn evaluate_remote_object(&self, expression: &str) -> Result<RemoteObject> {
         self.evaluate_remote_object_in(None, expression).await
     }
 
@@ -169,21 +165,24 @@ impl JugglerPage {
         &self,
         frame: Option<&str>,
         expression: &str,
-    ) -> Result<Value> {
+    ) -> Result<RemoteObject> {
         let context = self.execution_context(frame).await?;
         let result = self
             .connection
-            .send_command(
+            .call(
                 Some(&self.session_id),
-                "Runtime.evaluate",
-                protocol::evaluate(&context, expression, false),
+                &Evaluate {
+                    execution_context_id: context,
+                    expression: expression.to_string(),
+                    return_by_value: false,
+                },
                 DEFAULT_COMMAND_TIMEOUT,
             )
             .await?;
-        if let Some(details) = result.get("exceptionDetails") {
+        if let Some(details) = result.exception_details {
             return Err(JugglerError::from_exception(details));
         }
-        Ok(result)
+        Ok(result.result.unwrap_or_default())
     }
 
     /// Subscribes to console messages (`Runtime.console`).

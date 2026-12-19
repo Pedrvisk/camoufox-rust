@@ -399,7 +399,7 @@ impl Locator {
             .page
             .evaluate_remote_object_in(self.frame.as_deref(), &expression)
             .await?;
-        crate::dom::object_id_of(&result)?.ok_or_else(|| {
+        result.object_id.ok_or_else(|| {
             JugglerError::Protocol(format!("'{}' matched no element", self.selector))
         })
     }
