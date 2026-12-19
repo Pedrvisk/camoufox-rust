@@ -79,6 +79,7 @@ pub mod har;
 pub mod health;
 pub mod input;
 pub mod locator;
+pub mod metrics;
 pub mod network;
 pub mod orchestrator;
 pub mod page;
@@ -108,6 +109,7 @@ pub use har::HarLog;
 pub use health::Health;
 pub use input::{KeyDescriptor, Modifiers, MouseButton, TouchEventType, TouchPoint};
 pub use locator::{ElementState, Locator, DEFAULT_LOCATOR_TIMEOUT};
+pub use metrics::{PersonaMetrics, VisitOutcome};
 pub use network::{
     FulfillResponse, InterceptedRequest, NetworkEvent, NetworkEvents, NetworkRequest,
     NetworkRequestFailed, NetworkRequestFinished, NetworkResponseInfo, RouteOverrides,

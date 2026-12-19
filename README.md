@@ -245,6 +245,25 @@ for session in sessions {
 }
 ```
 
+### Per-persona metrics
+
+```rust
+use camoufox_juggler::metrics::VisitOutcome;
+use camoufox_juggler::cloudflare::{solve, CloudflareOptions};
+
+let mut session = orchestrator.launch_for_domain("shop.example").await?;
+let page = session.browser.new_page().await?;
+page.goto("https://shop.example/").await?;
+let outcome = solve(&page, &CloudflareOptions::default()).await?;
+session.record(outcome.into());          // or VisitOutcome::Ok / ::Blocked
+session.close().await?;                  // persisted with the rotation state
+
+for (persona, m) in orchestrator.metrics().await {
+    println!("{persona}: {} visits, {:.0}% blocked, {:.0}% challenges passed",
+        m.visits, m.block_rate() * 100.0, m.challenge_pass_rate() * 100.0);
+}
+```
+
 ### Health checks and restarts
 
 ```rust
@@ -895,5 +914,9 @@ Items marked ✅ are done.
   `page.health_check(timeout)` return `Healthy { latency }`,
   `Unresponsive` or `Dead`; `session.ensure_healthy(timeout)` kills a hung
   or crashed browser and relaunches the same persona.
-- Per-persona metrics (block rate, Cloudflare challenges).
+- ✅ **Per-persona metrics:** `session.record(VisitOutcome::…)` counts
+  visits, blocks and Cloudflare challenges; closing the session merges
+  them (plus restarts and last use) into the store, and
+  `orchestrator.metrics()` returns `PersonaMetrics` with `block_rate()`,
+  `challenge_rate()` and `challenge_pass_rate()`.
 - Release CLI binaries (Linux, macOS, Windows) and publish to crates.io.

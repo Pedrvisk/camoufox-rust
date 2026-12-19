@@ -68,6 +68,9 @@ pub struct RotationBookkeeping {
     /// persona id → domains the persona has been used on.
     #[serde(default)]
     pub persona_domains: BTreeMap<String, Vec<String>>,
+    /// persona id → outcome counters.
+    #[serde(default)]
+    pub metrics: BTreeMap<String, crate::metrics::PersonaMetrics>,
 }
 
 const BOOKKEEPING_PERSONA_ID: &str = "__rotation_state__";
@@ -92,20 +95,37 @@ pub struct OrchestratedSession {
     orchestrator: Arc<OrchestratorInner>,
     /// Browser restarts so far (see [`OrchestratedSession::ensure_healthy`]).
     restarts: u32,
+    /// Outcomes recorded in this session, merged into the store on close.
+    metrics: crate::metrics::PersonaMetrics,
     /// Concurrency slot, released when the session is closed or dropped.
     _permit: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl OrchestratedSession {
-    /// Closes the browser and records the use in the rotation state.
+    /// Closes the browser and records the use (and the session's
+    /// metrics) in the persisted rotation state.
     pub async fn close(mut self) -> Result<()> {
         let persona_id = self.persona.id.clone();
         let domain = self.domain.clone();
         let _ = self.browser.close().await;
+        let mut metrics = std::mem::take(&mut self.metrics);
+        metrics.sessions = 1;
+        metrics.restarts = u64::from(self.restarts);
+        metrics.last_used = Some(now_seconds());
         self.orchestrator
-            .record_use(&persona_id, domain.as_deref())
+            .record_use(&persona_id, domain.as_deref(), &metrics)
             .await?;
         Ok(())
+    }
+
+    /// Records how a page visit went (see [`crate::metrics`]).
+    pub fn record(&mut self, outcome: crate::metrics::VisitOutcome) {
+        self.metrics.record(outcome);
+    }
+
+    /// Outcomes recorded in this session so far (not yet persisted).
+    pub fn session_metrics(&self) -> &crate::metrics::PersonaMetrics {
+        &self.metrics
     }
 
     /// Checks the browser with [`JugglerBrowser::health_check`] and, when it
@@ -203,6 +223,22 @@ impl Orchestrator {
         &self.inner.options
     }
 
+    /// Persisted metrics of every persona that closed a tracked session.
+    pub async fn metrics(&self) -> BTreeMap<String, crate::metrics::PersonaMetrics> {
+        self.inner.bookkeeping.lock().await.metrics.clone()
+    }
+
+    /// Persisted metrics of one persona.
+    pub async fn metrics_for(&self, persona_id: &str) -> Option<crate::metrics::PersonaMetrics> {
+        self.inner
+            .bookkeeping
+            .lock()
+            .await
+            .metrics
+            .get(persona_id)
+            .cloned()
+    }
+
     /// Launches a session against a specific domain (per-domain rotation).
     pub async fn launch_for_domain(&self, domain: &str) -> Result<OrchestratedSession> {
         self.launch_inner(Some(domain)).await
@@ -233,6 +269,7 @@ impl Orchestrator {
             domain: domain.map(str::to_string),
             orchestrator: self.inner.clone(),
             restarts: 0,
+            metrics: Default::default(),
             _permit: permit,
         })
     }
@@ -305,9 +342,19 @@ impl OrchestratorInner {
     }
 
     /// Records a session use and persists the state.
-    async fn record_use(&self, persona_id: &str, domain: Option<&str>) -> Result<()> {
+    async fn record_use(
+        &self,
+        persona_id: &str,
+        domain: Option<&str>,
+        metrics: &crate::metrics::PersonaMetrics,
+    ) -> Result<()> {
         let mut bookkeeping = self.bookkeeping.lock().await;
         *bookkeeping.uses.entry(persona_id.to_string()).or_insert(0) += 1;
+        bookkeeping
+            .metrics
+            .entry(persona_id.to_string())
+            .or_default()
+            .merge(metrics);
         if let Some(domain) = domain {
             let entry = bookkeeping
                 .persona_domains
@@ -352,9 +399,14 @@ async fn load_bookkeeping(store: &PersonaStore) -> Result<RotationBookkeeping> {
                 .get("persona_domains")
                 .and_then(|value| serde_json::from_value(value.clone()).ok())
                 .unwrap_or_default();
+            let metrics = metadata
+                .get("metrics")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .unwrap_or_default();
             Ok(RotationBookkeeping {
                 uses,
                 persona_domains,
+                metrics,
             })
         }
         None => Ok(RotationBookkeeping::default()),
@@ -380,7 +432,19 @@ async fn persist_bookkeeping(
         "persona_domains".into(),
         serde_json::to_value(&bookkeeping.persona_domains)?,
     );
+    record.metadata.insert(
+        "metrics".into(),
+        serde_json::to_value(&bookkeeping.metrics)?,
+    );
     store.save(&record).await
+}
+
+/// Current unix time in seconds.
+fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -402,7 +466,10 @@ mod tests {
         // First selection generates a persona; recording its use writes the
         // bookkeeping record into the same store.
         let first = inner.select_persona(None).await.unwrap();
-        inner.record_use(&first.id, None).await.unwrap();
+        inner
+            .record_use(&first.id, None, &Default::default())
+            .await
+            .unwrap();
         assert!(inner
             .store
             .load(BOOKKEEPING_PERSONA_ID)
@@ -449,6 +516,7 @@ mod tests {
         let restored = RotationBookkeeping {
             uses,
             persona_domains: domains,
+            metrics: Default::default(),
         };
         assert_eq!(restored.uses.get("persona-a"), Some(&5));
         assert_eq!(
@@ -458,5 +526,34 @@ mod tests {
                 .map(|v| v.as_slice()),
             Some(&["example.com".to_string()][..])
         );
+    }
+
+    #[tokio::test]
+    async fn metrics_merge_and_survive_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = format!("sqlite:{}", dir.path().join("p.db").display());
+        let options = OrchestratorOptions {
+            base_options: LaunchOptions::default(),
+            store_spec: spec,
+            policy: RotationPolicy::None,
+            concurrency: 1,
+        };
+        let orchestrator = Orchestrator::new(options.clone()).await.unwrap();
+        let inner = &orchestrator.inner;
+        let persona = inner.select_persona(None).await.unwrap();
+        let mut session = crate::metrics::PersonaMetrics {
+            sessions: 1,
+            ..Default::default()
+        };
+        session.record(crate::metrics::VisitOutcome::Blocked);
+        session.record(crate::metrics::VisitOutcome::Ok);
+        inner.record_use(&persona.id, None, &session).await.unwrap();
+        inner.record_use(&persona.id, None, &session).await.unwrap();
+
+        let reloaded = Orchestrator::new(options).await.unwrap();
+        let metrics = reloaded.metrics_for(&persona.id).await.unwrap();
+        assert_eq!(metrics.sessions, 2);
+        assert_eq!(metrics.visits, 4);
+        assert_eq!(metrics.block_rate(), 0.5);
     }
 }
