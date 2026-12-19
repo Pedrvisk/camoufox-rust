@@ -90,6 +90,8 @@ pub struct OrchestratedSession {
     /// The domain the session was launched for, when any.
     pub domain: Option<String>,
     orchestrator: Arc<OrchestratorInner>,
+    /// Browser restarts so far (see [`OrchestratedSession::ensure_healthy`]).
+    restarts: u32,
     /// Concurrency slot, released when the session is closed or dropped.
     _permit: tokio::sync::OwnedSemaphorePermit,
 }
@@ -104,6 +106,40 @@ impl OrchestratedSession {
             .record_use(&persona_id, domain.as_deref())
             .await?;
         Ok(())
+    }
+
+    /// Checks the browser with [`JugglerBrowser::health_check`] and, when it
+    /// is hung or dead, kills it and relaunches the same persona. Returns
+    /// whether a restart happened. Pages of the old browser are gone after
+    /// a restart; open new ones.
+    ///
+    /// [`JugglerBrowser::health_check`]: crate::browser::JugglerBrowser::health_check
+    pub async fn ensure_healthy(&mut self, timeout: std::time::Duration) -> Result<bool> {
+        let health = self.browser.health_check(timeout).await;
+        if health.is_healthy() {
+            return Ok(false);
+        }
+        tracing::warn!(persona = %self.persona.id, %health, "restarting unhealthy browser");
+        self.restart().await?;
+        Ok(true)
+    }
+
+    /// Kills the browser and launches a fresh one with the same persona.
+    pub async fn restart(&mut self) -> Result<()> {
+        let mut options = self.orchestrator.options.base_options.clone();
+        options.persona = Some(self.persona.clone());
+        let fresh = crate::driver::launch_with_juggler(&options)
+            .await
+            .map_err(crate::driver::core_error)?;
+        let mut old = std::mem::replace(&mut self.browser, fresh);
+        let _ = old.kill().await;
+        self.restarts += 1;
+        Ok(())
+    }
+
+    /// Browser restarts this session went through.
+    pub fn restarts(&self) -> u32 {
+        self.restarts
     }
 
     /// A [`crate::pool::PagePool`] over this session's browser, so the
@@ -196,6 +232,7 @@ impl Orchestrator {
             persona,
             domain: domain.map(str::to_string),
             orchestrator: self.inner.clone(),
+            restarts: 0,
             _permit: permit,
         })
     }

@@ -76,6 +76,7 @@ pub mod emulation;
 pub mod error;
 pub mod frame;
 pub mod har;
+pub mod health;
 pub mod input;
 pub mod locator;
 pub mod network;
@@ -104,6 +105,7 @@ pub use emulation::{ColorScheme, Contrast, EmulatedMedia, ForcedColors, MediaTyp
 pub use error::{JugglerError, Result};
 pub use frame::{Frame, FrameInfo};
 pub use har::HarLog;
+pub use health::Health;
 pub use input::{KeyDescriptor, Modifiers, MouseButton, TouchEventType, TouchPoint};
 pub use locator::{ElementState, Locator, DEFAULT_LOCATOR_TIMEOUT};
 pub use network::{

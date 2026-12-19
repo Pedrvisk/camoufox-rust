@@ -526,7 +526,7 @@ fn str_field(params: &Value, key: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
@@ -554,7 +554,7 @@ mod tests {
         .is_none());
     }
     #[cfg(unix)]
-    fn test_page() -> (
+    pub(crate) fn test_page() -> (
         Arc<JugglerPage>,
         tokio::sync::mpsc::UnboundedSender<crate::protocol::Event>,
         tokio::fs::File,

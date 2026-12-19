@@ -25,7 +25,10 @@ async fn pool_reuses_pages_and_resets_them() {
         );
         let first = pool.acquire().await.unwrap();
         let target = first.target_id.clone();
-        first.goto("data:text/html,<title>one</title>").await.unwrap();
+        first
+            .goto("data:text/html,<title>one</title>")
+            .await
+            .unwrap();
         drop(first);
         assert_eq!(pool.idle_count(), 1);
 

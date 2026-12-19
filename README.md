@@ -245,6 +245,22 @@ for session in sessions {
 }
 ```
 
+### Health checks and restarts
+
+```rust
+use std::time::Duration;
+
+// Plain browser: Healthy { latency } / Unresponsive { reason } / Dead { reason }
+let health = browser.health_check(Duration::from_secs(5)).await;
+let page_health = page.health_check(Duration::from_secs(5)).await;
+
+// Orchestrated session: a hung or crashed browser is killed and relaunched
+// with the same persona (open new pages after a restart).
+if session.ensure_healthy(Duration::from_secs(5)).await? {
+    println!("restarted ({} so far)", session.restarts());
+}
+```
+
 ### HAR export
 
 ```rust
@@ -875,6 +891,9 @@ Items marked ✅ are done.
 - ✅ **Page pools:** `PagePool` (also `session.page_pool(..)` in the
   orchestrator) hands out idle pages again, reset to `about:blank`, with
   caps on concurrent pages, idle pages and uses per page.
-- Health checks and automatic restart of hung or crashed browsers.
+- ✅ **Health checks:** `browser.health_check(timeout)` and
+  `page.health_check(timeout)` return `Healthy { latency }`,
+  `Unresponsive` or `Dead`; `session.ensure_healthy(timeout)` kills a hung
+  or crashed browser and relaunches the same persona.
 - Per-persona metrics (block rate, Cloudflare challenges).
 - Release CLI binaries (Linux, macOS, Windows) and publish to crates.io.
