@@ -43,7 +43,13 @@ async fn records_an_animated_page_to_avi() {
     let video = recording.stop().await.expect("stop");
 
     assert!(video.captured >= 2, "too few frames: {video:?}");
-    assert!(video.frames >= video.captured);
+    // About 2 s at 10 fps; frames faster than that are merged.
+    println!("{video:?}");
+    assert!(video.frames >= 10, "video too short: {video:?}");
+    assert!(
+        video.frames <= 60,
+        "timestamps off, video too long: {video:?}"
+    );
     assert!(video.width > 0 && video.height > 0, "{video:?}");
     let bytes = std::fs::read(&path).unwrap();
     assert_eq!(&bytes[..4], b"RIFF");

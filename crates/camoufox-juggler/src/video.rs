@@ -100,7 +100,9 @@ pub struct VideoSummary {
     pub path: PathBuf,
     /// Frames in the video (captured frames plus repeats).
     pub frames: u64,
-    /// Frames the browser sent.
+    /// Frames the browser sent. Can be more than `frames` when the
+    /// browser sends frames faster than the frame rate (the last frame of
+    /// each slot wins).
     pub captured: u64,
     /// Video length.
     pub duration: Duration,
@@ -112,8 +114,9 @@ pub struct VideoSummary {
 
 /// Encodes screencast frames into a video file at a fixed frame rate.
 ///
-/// Frames are placed by their [`ScreencastFrame::timestamp`]; gaps repeat
-/// the previous frame. Call [`VideoWriter::finish`] to close the file.
+/// Frames are placed by their [`ScreencastFrame::timestamp`] (or by when
+/// they arrive, when it is 0); gaps repeat the previous frame and frames
+/// faster than the frame rate replace each other. Call [`VideoWriter::finish`] to close the file.
 pub struct VideoWriter {
     sink: Option<Sink>,
     path: PathBuf,
@@ -180,15 +183,21 @@ impl VideoWriter {
 
     /// Adds a frame.
     pub fn push(&mut self, frame: &ScreencastFrame) -> Result<()> {
-        let first = *self.first_timestamp.get_or_insert(frame.timestamp);
-        self.started.get_or_insert_with(Instant::now);
+        let started = *self.started.get_or_insert_with(Instant::now);
+        // Fall back to the arrival time when the browser sends no timestamp.
+        let timestamp = if frame.timestamp > 0.0 {
+            frame.timestamp
+        } else {
+            started.elapsed().as_secs_f64()
+        };
+        let first = *self.first_timestamp.get_or_insert(timestamp);
         if self.width == 0 {
             if let Some((width, height)) = jpeg_size(&frame.data) {
                 self.width = width;
                 self.height = height;
             }
         }
-        let target = ((frame.timestamp - first).max(0.0) * f64::from(self.fps)).round() as u64;
+        let target = ((timestamp - first).max(0.0) * f64::from(self.fps)).round() as u64;
         self.fill_to(target)?;
         self.pending = Some(frame.data.clone());
         self.captured += 1;
