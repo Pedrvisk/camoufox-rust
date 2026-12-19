@@ -57,3 +57,9 @@ jobs:
 
       - name: Run ignored (live) tests
         run: cargo test --workspace --no-fail-fast -- --ignored
+
+      - name: Run the self-contained examples
+        run: |
+          cargo run -p camoufox-juggler --example frames
+          cargo run -p camoufox-juggler --example drag_and_drop
+          cargo run -p camoufox-juggler --example keyboard_mouse
