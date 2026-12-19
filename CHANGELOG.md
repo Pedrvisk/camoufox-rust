@@ -101,6 +101,10 @@ workspace.
 
 ### Changed
 
+- Docs split per crate: every crate has its own `README.md` (also its
+  crates.io page) with the detailed docs and links back to the main
+  README, which is now an overview with a crate table, quick start and the
+  examples.
 - The examples moved from `crates/camoufox-juggler/examples` to a
   top-level `examples/` folder (the unpublished `camoufox-examples`
   workspace member); run them with `cargo run --example <name>`.

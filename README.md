@@ -10,80 +10,63 @@ Inspired by [camoufox-js](https://github.com/apify/camoufox-js) and [Camoufox](h
 
 ## Workspace layout
 
-| Crate                  | Role                                                                                                                                                         |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `camoufox-core`        | Pure domain: errors, OS types, fingerprint generation, config validation/seeding/chunking, statistical locale selection (embedded CLDR data), mapping tables, persona data model |
-| `camoufox-pkgman`      | GitHub release discovery, version constraints, download with progress, zip extraction, default addon provisioning (uBlock Origin)                            |
-| `camoufox-geoip`       | Public IP resolution (proxy-aware), MaxMind GeoLite2-City geolocation                                                                                        |
-| `camoufox-webgl`       | Weighted WebGL fingerprint sampling from an embedded SQLite database                                                                                         |
-| `camoufox-virtdisplay` | Xvfb `-displayfd` virtual display management (Linux)                                                                                                         |
-| `camoufox-store`       | Pluggable persistence for personas and sessions: memory, file, SQLite, MySQL and S3 providers                                                                |
-| `camoufox-juggler`     | Native Rust client for Firefox's Juggler automation protocol (pipe transport, browser/page sessions, fingerprint verification)                               |
-| `camoufox`             | Facade: `LaunchOptions` → `PreparedLaunch` → `launch()`, proxy-auth WebExtension, persistent profiles                                                         |
-| `camoufox-cli`         | The `camoufox` binary: fetch/prepare/test/launch/verify + persona management                                                                                 |
+Each crate has its own README with the detailed docs (also shown on
+crates.io):
 
-Fingerprint generation is backed by
-[`veilus-fingerprint`](https://crates.io/crates/veilus-fingerprint) (Bayesian
-networks, browserforge-compatible), constrained to coherent desktop Firefox
-profiles.
+| Crate | What it does | Docs |
+| --- | --- | --- |
+| [`camoufox`](crates/camoufox/README.md) | Facade: `LaunchOptions` → `PreparedLaunch` → `launch()`, fingerprints, GeoIP, proxies and proxy auth, persistent profiles | [README](crates/camoufox/README.md) · [docs.rs](https://docs.rs/camoufox) |
+| [`camoufox-juggler`](crates/camoufox-juggler/README.md) | Native automation over Firefox's Juggler protocol: pages, locators, frames, input, network, screenshots, Cloudflare, orchestration, page and browser pools, metrics | [README](crates/camoufox-juggler/README.md) · [docs.rs](https://docs.rs/camoufox-juggler) |
+| [`camoufox-cli`](crates/camoufox-cli/README.md) | The `camoufox` binary: fetch, prepare, launch, verify, personas and metrics | [README](crates/camoufox-cli/README.md) · [docs.rs](https://docs.rs/camoufox-cli) |
+| [`camoufox-automation`](crates/camoufox-automation/README.md) | Scheduled browser automations scripted in Rhai (`camoufox auto`) | [README](crates/camoufox-automation/README.md) |
+| [`camoufox-store`](crates/camoufox-store/README.md) | Persona and session persistence: memory, file, SQLite, MySQL, S3 | [README](crates/camoufox-store/README.md) · [docs.rs](https://docs.rs/camoufox-store) |
+| [`camoufox-core`](crates/camoufox-core/README.md) | Pure domain: errors, OS types, fingerprint generation, config, locale (embedded CLDR), persona model, rotation policies | [README](crates/camoufox-core/README.md) · [docs.rs](https://docs.rs/camoufox-core) |
+| [`camoufox-pkgman`](crates/camoufox-pkgman/README.md) | Browser downloads: GitHub releases, version constraints, installs, addons | [README](crates/camoufox-pkgman/README.md) · [docs.rs](https://docs.rs/camoufox-pkgman) |
+| [`camoufox-geoip`](crates/camoufox-geoip/README.md) | Public IP (proxy-aware) and MaxMind geolocation | [README](crates/camoufox-geoip/README.md) · [docs.rs](https://docs.rs/camoufox-geoip) |
+| [`camoufox-webgl`](crates/camoufox-webgl/README.md) | Weighted WebGL fingerprint sampling from an embedded dataset | [README](crates/camoufox-webgl/README.md) · [docs.rs](https://docs.rs/camoufox-webgl) |
+| [`camoufox-virtdisplay`](crates/camoufox-virtdisplay/README.md) | Xvfb virtual displays (Linux) | [README](crates/camoufox-virtdisplay/README.md) · [docs.rs](https://docs.rs/camoufox-virtdisplay) |
+| [`examples`](examples) | 16 runnable programs (`cargo run --example <name>`), not published | [table below](#examples) |
 
-## CLI
+## Quick start
 
 ```bash
-# Download browser binaries, GeoIP database and addons
-camoufox fetch
-
-# Print install dir / installed version
-camoufox path
-camoufox version
-
-# Resolve launch options and print everything a driver needs (JSON)
-camoufox prepare --os linux [--headless] [--with-config] [--persona <id>]
-
-# Launch the browser directly (no automation driver)
-camoufox test [--headless] [--proxy-server http://user:pass@host:port]
-
-# Launch driven by the native Juggler driver
-camoufox launch https://example.com --headless \
-  [--persona <id>] [--seed <n>] [--profile <dir>] \
-  [--verify] [--screenshot out.png] [--dump-html page.html] \
-  [--har session.har] \
-  [--save-session] [--restore-session] \
-  [--solve-cloudflare [--cf-timeout 30]] \
-  [--proxy-server http://user:pass@host:port]
-
-# Verify the fingerprint injection end-to-end (exits non-zero on mismatch)
-camoufox verify [--os linux] [--persona <id>] [--seed <n>]
-
-# Manage persisted personas (stable identities keyed by seed)
-camoufox persona generate <id> --seed 42 [--name "work"] [--store sqlite]
-camoufox persona list [--store sqlite]
-camoufox persona show <id>
-camoufox persona delete <id>
-camoufox persona where
-camoufox persona metrics [--store sqlite] [--sort block-rate|visits|last-used|id] [--json]
+cargo install camoufox-cli
+camoufox fetch                                     # download the browser
+camoufox launch https://example.com --headless --screenshot out.png
 ```
 
-### Persona stores
-
-`--store` accepts a spec (or set it globally via `CAMOUFOX_PERSONA_STORE`):
-
-| Spec                        | Backend                                                |
-| --------------------------- | ------------------------------------------------------ |
-| `memory`                    | in-process (throwaway)                                 |
-| `file` / `file:<dir>`       | JSON documents (default: `~/.cache/camoufox/personas`) |
-| `sqlite` / `sqlite:<path>`  | single-file SQLite database                            |
-| `mysql:<dsn>`               | shared MySQL database (`mysql://user:pass@host/db`)    |
-| `s3://bucket/prefix?region=sa-east-1&endpoint=…` | S3-compatible object storage (AWS/MinIO/R2, SigV4) |
-
-Custom backends implement the `camoufox_store::StorageProvider` trait.
-
-The CLI ships every backend. As a library, `camoufox-store` enables only
-`sqlite` by default; opt into the others with its features:
+As a library:
 
 ```toml
-camoufox-store = { version = "0.10", features = ["mysql", "s3"] }
+[dependencies]
+camoufox = "0.10"
+camoufox-juggler = "0.10"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
+
+```rust
+use camoufox::builder::{HeadlessMode, LaunchOptions};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let options = LaunchOptions::builder().headless(HeadlessMode::On).build()?;
+    let mut browser = camoufox_juggler::launch_with_juggler(&options).await?;
+    let page = browser.new_page().await?;
+    page.goto("https://example.com").await?;
+    println!("{}", page.locator("h1").inner_text().await?);
+    browser.close().await?;
+    Ok(())
+}
+```
+
+Where to go next:
+
+- Every CLI command: [camoufox-cli](crates/camoufox-cli/README.md)
+- Launch options, proxies, handing off to Playwright: [camoufox](crates/camoufox/README.md)
+- Automation (locators, frames, input, network, Cloudflare, pools,
+  orchestration, metrics): [camoufox-juggler](crates/camoufox-juggler/README.md)
+- Persisting personas and sessions: [camoufox-store](crates/camoufox-store/README.md)
+- Scheduled scripted automations: [camoufox-automation](crates/camoufox-automation/README.md)
 
 ## Examples
 
@@ -113,633 +96,13 @@ back to a sensible default.
 | Scale | [`persona_metrics`](examples/persona_metrics.rs) | recording outcomes, resting/retiring personas, reading metrics | `cargo run --example persona_metrics -- shop.example news.example` |
 | Scale | [`cloudflare`](examples/cloudflare.rs) | getting through Cloudflare challenges | `cargo run --example cloudflare -- https://protected.example` |
 
+Scheduled automations written in Rhai live in
+[`examples/automation`](examples/automation) (see
+[camoufox-automation](crates/camoufox-automation/README.md)).
+
 `frames`, `drag_and_drop` and `keyboard_mouse` need no network (they load
 inline pages); the nightly `Integration` workflow runs them on Linux, macOS
 and Windows.
-
-## Library
-
-```rust
-use camoufox::builder::{prepare, LaunchOptions, HeadlessMode};
-use camoufox_core::os::SupportedOs;
-
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let options = LaunchOptions::builder()
-        .os(SupportedOs::Linux)
-        .headless(HeadlessMode::On)
-        .locale("en-US")
-        .build()?;
-    // Every field is also public, so a struct literal with
-    // `..Default::default()` works too.
-
-    // Option A: prepare and hand off to any Playwright driver
-    let prepared = prepare(&options).await?;
-    println!("executable: {}", prepared.executable_path.display());
-    // prepared.env holds the CAMOU_CONFIG_* chunks + FONTCONFIG_PATH
-    // prepared.firefox_user_prefs goes into the profile's user.js
-    // prepared.spoofs_window_dimensions == true → use viewport: null
-
-    // Option B: launch the browser process directly
-    // let mut browser = camoufox::launch::launch(&options).await?;
-
-    // Option C: native automation — no Playwright at all
-    // let mut browser = camoufox_juggler::launch_with_juggler(&options).await?;
-    // let page = browser.new_page().await?;
-    // page.goto("https://example.com").await?;
-
-    Ok(())
-}
-```
-
-### Fingerprint verification
-
-```rust
-let mut browser = camoufox_juggler::launch_with_juggler(&options).await?;
-let page = browser.new_page().await?;
-page.goto("about:blank").await?;
-let report = camoufox_juggler::verify_fingerprint(&page, &browser.prepared.config).await?;
-assert!(report.passed());
-println!("{}", report.render());
-```
-
-### Personas with pluggable persistence
-
-```rust
-use camoufox_store::{open, PersonaStore};
-use camoufox_core::FingerprintRequest;
-
-let store = PersonaStore::new(open("sqlite:/var/lib/camoufox/personas.sqlite")?);
-// Deterministic identity, generated once and reused across runs
-let record = store
-    .get_or_generate("work-account", Some("Work"), FingerprintRequest {
-        seed: Some(42),
-        ..Default::default()
-    })
-    .await?;
-
-let options = LaunchOptions {
-    persona: Some(record),
-    persistent_profile: Some("/var/lib/camoufox/profile-work".into()),
-    ..Default::default()
-};
-```
-
-### Network events & request interception
-
-```rust
-use camoufox_juggler::NetworkEvent;
-
-// Observe traffic
-let mut events = page.network_events();
-
-// Intercept: block ad domains, pass everything else through
-page.set_request_interception(true).await?;
-while let Some(event) = events.next().await? {
-    if let NetworkEvent::RequestWillBeSent(request) = event {
-        if request.is_intercepted {
-            if request.url.contains("ads.example") {
-                page.take_intercepted_request(&request).abort().await?;
-            } else {
-                let route = page.take_intercepted_request(&request);
-                route.continue_request(Default::default()).await?;
-            }
-        }
-    }
-}
-```
-
-### Persona rotation policies
-
-```rust
-use camoufox_core::rotation::{RotationContext, RotationPolicy, RotationState};
-
-let policy = RotationPolicy::Any {
-    policies: vec![
-        RotationPolicy::PerDomain,                       // sticky per-site identity
-        RotationPolicy::TimeBased { max_age_secs: 86400 }, // rotate daily
-        RotationPolicy::UsageBased { max_uses: 100 },     // …or after 100 launches
-    ],
-};
-let decision = policy.decide(&RotationContext {
-    current: current_persona.as_ref(),
-    pool: &personas,
-    state: &rotation_state,
-    domain: Some("example.com"),
-    persona_domains: &domain_assignments,
-});
-```
-
-### Multi-browser orchestration
-
-Inside a session, `session.page_pool(PoolOptions::default())` reuses a few
-pages across many URLs instead of opening a new context for each one
-(`camoufox_juggler::pool`, also usable with a plain `JugglerBrowser`).
-
-```rust
-use camoufox_juggler::orchestrator::{Orchestrator, OrchestratorOptions};
-use camoufox_core::rotation::RotationPolicy;
-
-let orchestrator = Orchestrator::new(OrchestratorOptions {
-    base_options: LaunchOptions::default(),
-    store_spec: "sqlite".into(),
-    policy: RotationPolicy::PerDomain,
-    concurrency: 4,
-}).await?;
-
-// Each domain gets its own browser + persona; the rotation state
-// (use counters, domain assignments) persists in the store.
-let sessions = vec![
-    orchestrator.launch_for_domain("a.example").await?,
-    orchestrator.launch_for_domain("b.example").await?,
-];
-for session in sessions {
-    // session.browser / session.persona / session.domain
-    session.close().await?;
-}
-```
-
-#### Browser pools
-
-A launch takes seconds; with a browser pool, closed sessions hand their
-browser back and the next session of the same persona reuses it. Pages and
-browser contexts are closed between sessions, and an idle browser is
-health-checked before it is handed out.
-
-```rust
-use camoufox_juggler::orchestrator::{BrowserPoolOptions, Orchestrator};
-
-let orchestrator = Orchestrator::with_browser_pool(options, BrowserPoolOptions {
-    max_idle: 4,                                   // idle browsers kept
-    max_uses: 20,                                  // sessions per browser
-    idle_timeout: Some(Duration::from_secs(300)),  // close stale browsers
-    ..Default::default()
-}).await?;
-
-let session = orchestrator.launch_for_domain("a.example").await?;
-// … session.reused_browser() / session.browser_uses() …
-session.close().await?;          // back to the pool instead of closed
-
-orchestrator.close_idle().await; // shut the pooled browsers down
-```
-
-### Per-persona metrics
-
-```rust
-use camoufox_juggler::metrics::VisitOutcome;
-use camoufox_juggler::cloudflare::{solve, CloudflareOptions};
-
-let mut session = orchestrator.launch_for_domain("shop.example").await?;
-let page = session.browser.new_page().await?;
-page.goto("https://shop.example/").await?;
-let outcome = solve(&page, &CloudflareOptions::default()).await?;
-session.record(outcome.into());          // or VisitOutcome::Ok / ::Blocked
-session.close().await?;                  // persisted with the rotation state
-
-for (persona, m) in orchestrator.metrics().await {
-    println!("{persona}: {} visits, {:.0}% blocked, {:.0}% challenges passed",
-        m.visits, m.block_rate() * 100.0, m.challenge_pass_rate() * 100.0);
-}
-```
-
-Personas whose block rate climbs can be benched automatically: rested for
-a while or retired for good. Benched personas are skipped when a session
-picks its persona, and a fresh one is generated if nothing else is left.
-
-```rust
-use camoufox_juggler::orchestrator::{RetireAction, RetirementPolicy};
-
-orchestrator.set_retirement_policy(Some(RetirementPolicy {
-    max_block_rate: 0.3,   // blocked on more than 30% of visits…
-    min_visits: 20,        // …once it has at least 20 visits
-    action: RetireAction::Rest(Duration::from_secs(6 * 3600)), // or ::Retire
-}));
-println!("{:?} {:?}", orchestrator.resting().await, orchestrator.retired().await);
-orchestrator.reinstate("persona-shop.example").await?; // back into rotation
-```
-
-The same numbers from the command line:
-
-```bash
-camoufox persona metrics --store sqlite
-# PERSONA                  SESSIONS  VISITS  BLOCKED CHALLENGES  PASSED RESTARTS LAST USED  STATUS
-# persona-shop.example           12      40      35%          6     83%        1 2026-12-19 resting until 2026-12-19 20:00 UTC
-```
-
-### Health checks and restarts
-
-```rust
-use std::time::Duration;
-
-// Plain browser: Healthy { latency } / Unresponsive { reason } / Dead { reason }
-let health = browser.health_check(Duration::from_secs(5)).await;
-let page_health = page.health_check(Duration::from_secs(5)).await;
-
-// Orchestrated session: a hung or crashed browser is killed and relaunched
-// with the same persona (open new pages after a restart).
-if session.ensure_healthy(Duration::from_secs(5)).await? {
-    println!("restarted ({} so far)", session.restarts());
-}
-```
-
-### HAR export
-
-```rust
-use camoufox_juggler::har::HarLog;
-
-let mut har = HarLog::new();
-let mut events = page.network_events();
-while let Some(event) = events.next().await? {
-    if let camoufox_juggler::NetworkEvent::ResponseReceived(response) = &event {
-        if let Ok(body) = page.response_body(&response.request_id).await {
-            har.attach_body(&response.request_id, body);
-        }
-    }
-    har.record(&event);
-}
-har.write_to(std::path::Path::new("session.har")).await?;
-```
-
-### Input (mouse, keyboard, touch, wheel)
-
-```rust
-// Mouse
-page.click(320.0, 240.0).await?;
-page.double_click(320.0, 240.0).await?;
-page.click_with(10.0, 10.0, MouseButton::Right, Modifiers::SHIFT).await?;
-
-// Keyboard
-page.type_text("hello world").await?;
-page.press_key_with("a", Modifiers::CTRL).await?; // select all (Modifiers::META on macOS)
-
-// Scrolling
-page.wheel(320.0, 240.0, 0.0, -600.0).await?; // scroll up
-
-// Touch
-page.tap(320.0, 240.0).await?;
-page.touch_event(TouchEventType::Start, &[TouchPoint { x: 100.0, y: 100.0 }]).await?;
-
-// Drag & drop (fires dragstart / dragover / drop / dragend)
-page.drag_and_drop((100.0, 100.0), (400.0, 300.0)).await?;
-page.locator("#card").drag_to(&page.locator("#done-column")).await?;
-```
-
-### Downloads
-
-```rust
-use camoufox_juggler::{DownloadBehavior, DownloadEvent};
-
-// Save downloads to a directory and watch them.
-browser.set_download_options(Some(&DownloadBehavior::SaveToDisk("downloads".into()))).await?;
-let mut downloads = browser.download_events();
-while let Some(event) = downloads.next().await {
-    match event {
-        DownloadEvent::Created(created) => {
-            println!("download started: {}", created.suggested_file_name);
-        }
-        DownloadEvent::Finished(finished) => {
-            println!("download finished: {}", finished.uuid);
-            break;
-        }
-    }
-}
-
-// Abort everything instead:
-browser.set_download_options(Some(&DownloadBehavior::Cancel)).await?;
-```
-
-### Popups
-
-```rust
-let mut popups = browser.popup_events();
-page.evaluate("window.open('https://example.com')").await?;
-if let Some(popup) = popups.next().await {
-    println!("popup opened: {:?}", popup.url());
-}
-```
-
-### WebSocket injection
-
-```rust
-// Before the page opens its sockets:
-page.enable_websocket_injection().await?;
-page.goto("https://example.com/chat").await?;
-
-// Send a frame as the page (client → server):
-page.send_websocket_message("wss://example.com/chat", r#"{"type":"ping"}"#).await?;
-
-// Inspect live sockets (url, readyState):
-for (url, state) in page.live_websockets().await? {
-    println!("{url}: readyState={state}");
-}
-```
-
-### Screencast
-
-```rust
-// Subscribe before starting so no frame is missed.
-let mut frames = page.screencast_frames();
-page.start_screencast(1280, 720, 90).await?;
-
-while let Some(frame) = frames.next().await {
-    // frame.data: JPEG bytes; frame.device_width/height; frame.timestamp
-    std::fs::write("frame.jpg", &frame.data)?;
-    break; // one frame is enough for this demo
-}
-page.stop_screencast().await?;
-```
-
-### File chooser interception
-
-```rust
-page.set_intercept_file_chooser(true).await?;
-
-// Trigger a click on the <input type=file> element…
-page.click(50.0, 120.0).await?;
-
-// …then feed files instead of the OS dialog.
-let chooser = page.wait_for_file_chooser(Duration::from_secs(5)).await?;
-chooser.set_files(&["C:\\uploads\\avatar.png"]).await?;
-```
-
-### Workers
-
-```rust
-use camoufox_juggler::WorkerEvent;
-
-let mut events = page.worker_events();
-page.goto("https://example.com/app-with-workers").await?;
-
-while let Some(event) = events.next().await {
-    match event {
-        WorkerEvent::Created(info) => {
-            println!("worker created: {} ({})", info.worker_id, info.url);
-        }
-        WorkerEvent::Message { worker_id, message } => {
-            println!("worker {worker_id} says: {message}");
-        }
-        WorkerEvent::Destroyed { worker_id } => {
-            println!("worker destroyed: {worker_id}");
-        }
-    }
-}
-```
-
-### Emulation (touch & media)
-
-```rust
-use camoufox_juggler::emulation::{EmulatedMedia, MediaType, ReducedMotion};
-
-// Make the page's context behave as a touch device.
-page.set_touch_override(Some(true)).await?;
-
-// Dark mode / print styles / accessibility emulation.
-page.emulate_media(&EmulatedMedia::dark_mode()).await?;
-page.emulate_media(&EmulatedMedia::print()).await?;
-page.emulate_media(
-    &EmulatedMedia::default()
-        .with_media_type(MediaType::Screen)
-        .with_reduced_motion(ReducedMotion::Reduce),
-).await?;
-
-// Back to browser defaults.
-page.emulate_media(&EmulatedMedia::reset()).await?;
-page.set_touch_override(None).await?;
-```
-
-### Online/offline & HTTP authentication
-
-```rust
-use camoufox_juggler::{HttpCredentials, OnlineOverride};
-
-// Cut the network for the page's context (navigator.onLine === false,
-// requests fail), then bring it back.
-page.set_offline(true).await?;
-page.set_offline(false).await?;
-// Or force a state explicitly; None restores the real one.
-page.set_online_override(Some(OnlineOverride::Online)).await?;
-
-// Answer HTTP basic/digest auth challenges, optionally for one origin.
-page.set_http_credentials(Some(
-    &HttpCredentials::new("user", "pass").for_origin("https://intranet.example"),
-)).await?;
-page.set_http_credentials(None).await?; // stop answering
-
-// The same calls exist on the browser for any context:
-browser.set_offline(None, true).await?;
-browser.set_http_credentials(None, Some(&HttpCredentials::new("u", "p"))).await?;
-```
-
-These settings apply to the whole browser context, so pages sharing a
-context share them.
-
-### Selectors (auto-waiting locators)
-
-`page.locator(css)` returns a lazy handle that re-queries the page on every
-action and waits (default 30s) until the element is actionable: attached,
-visible, enabled and, for text input, editable. Actions use real input
-events (mouse at the element's center after scrolling it into view,
-`Page.insertText` for text).
-
-```rust
-use std::time::Duration;
-use camoufox_juggler::ElementState;
-
-page.locator("input[name=q]").fill("camoufox").await?;
-page.locator("button[type=submit]").click().await?;
-
-let results = page.locator(".result");
-println!("{} results", results.count().await?);
-println!("first: {}", results.first().inner_text().await?);
-println!("href: {:?}", results.nth(2).get_attribute("href").await?);
-
-page.wait_for_selector("#done").await?;
-page.locator(".spinner")
-    .with_timeout(Duration::from_secs(5))
-    .wait_for(ElementState::Hidden)
-    .await?;
-```
-
-Also available: `dblclick`, `hover`, `focus`, `type_text`, `press`,
-`text_content`, `input_value`, `is_visible`, `is_enabled` and `last()`.
-Selectors are CSS (`document.querySelectorAll`) and resolve in the main
-frame; use `frame.locator(css)` for iframes.
-
-### Frames (iframes)
-
-Page methods target the main frame. A `Frame` handle runs the same work
-inside an iframe, and its locators click at the right spot of the
-top-level viewport:
-
-```rust
-use std::time::Duration;
-
-// By the <iframe> element that hosts it…
-let checkout = page.frame_for_element("iframe#checkout").await?.unwrap();
-checkout.locator("input[name=card]").fill("4242 4242 4242 4242").await?;
-
-// …or by URL, waiting for it to load.
-let widget = page.wait_for_frame("widget.example", Duration::from_secs(10)).await?;
-let title = widget.evaluate("document.title").await?;
-
-for info in page.frames() {        // main frame first, then tree order
-    println!("{} parent={:?} url={:?}", info.id, info.parent_id, info.url);
-}
-```
-
-`Frame` also has `content`, `wait_for_selector`, `parent`, `child_frames`,
-`frame_for_element` (nested iframes) and `is_detached`; `page.main_frame()`,
-`page.frame(id)` and `page.frame_by_url(..)` return handles too.
-
-### DOM helpers
-
-```rust
-// Element geometry by selector (None when it matches nothing).
-if let Some(quads) = page.element_quads("button#submit").await? {
-    let (x, y, width, height) = quads[0].bounding_box();
-    println!("button at ({x}, {y}) {width}x{height}");
-    let center = quads[0].center();
-    page.click(center.x, center.y).await?;
-}
-
-// Or by object id, with scroll-into-view first.
-if let Some(object_id) = page.query_object_id("iframe.widget").await? {
-    page.scroll_into_view(&object_id).await?;
-    let description = page.describe_node(&object_id).await?;
-    if let Some(frame_id) = description.content_frame_id {
-        println!("iframe's frame: {frame_id}");
-    }
-}
-```
-
-### Console & crash observability
-
-```rust
-let mut console = page.console_messages();
-page.goto("https://example.com").await?;
-
-while let Some(message) = console.next().await {
-    if message.level == camoufox_juggler::ConsoleLevel::Error {
-        println!(
-            "console error at {}:{}: {}",
-            message.url, message.line, message.text()
-        );
-    }
-}
-
-// Tab crash / close observability:
-if page.is_crashed() { /* renderer died */ }
-page.wait_for_close(std::time::Duration::from_secs(30)).await?;
-```
-
-### Window management, bindings, permissions & headers
-
-```rust
-use camoufox_juggler::Permission;
-
-// Viewport / zoom / tab focus.
-page.set_viewport_size(1280, 720).await?;
-page.set_zoom(1.5).await?;
-page.bring_to_front().await?;
-
-// Expose a function into the page and await its calls.
-let mut calls = page.binding_calls();
-page.add_binding("rustReady").await?;
-page.evaluate("rustReady({ state: 'loaded', url: location.href })").await?;
-if let Some(call) = calls.next().await {
-    println!("page says: {}", call.payload["state"]);
-}
-
-// Grant geolocation + notifications for an origin.
-browser.grant_permissions(
-    None, // default context
-    "https://example.com",
-    &[Permission::Geolocation, Permission::DesktopNotification],
-).await?;
-
-// Extra headers (context-wide) and cache control.
-browser.set_extra_http_headers(None, &[("X-Custom".into(), "1".into())]).await?;
-browser.clear_cache().await?;
-browser.set_cache_disabled(None, true).await?;
-```
-
-## Cloudflare challenges
-
-`camoufox_juggler::cloudflare` detects Cloudflare challenges (the
-"Just a moment..." interstitial and embedded Turnstile widgets) and gets
-through them: managed interstitials usually clear on their own once the
-fingerprint passes the passive checks, and interactive challenges get
-their Turnstile checkbox clicked with a humanized cursor.
-
-```rust
-use camoufox_juggler::cloudflare::{solve, CloudflareOptions, CloudflareOutcome};
-use std::time::Duration;
-
-let options = CloudflareOptions {
-    timeout: Duration::from_secs(45),
-    ..Default::default()
-};
-match solve(&page, &options).await? {
-    CloudflareOutcome::Cleared { .. } => println!("through"),
-    CloudflareOutcome::TimedOut { .. } => println!("blocked"),
-    CloudflareOutcome::NoChallenge => println!("clean page"),
-}
-```
-
-From the CLI:
-
-```bash
-camoufox launch https://protected.example --solve-cloudflare --cf-timeout 45
-```
-
-`--solve-cloudflare` enables cursor humanization and disables COOP for
-the best pass rate. Notes:
-
-- Headful runs (or `HeadlessMode::Virtual` on Linux) pass noticeably
-  more often than plain headless; Turnstile is known to silently fail
-  inside Docker containers.
-- Widgets rendered inside shadow DOM are not covered.
-- Success is never guaranteed — Cloudflare adapts. The solver never
-  fabricates tokens; it only waits and clicks as a human would.
-
-## Proxies
-
-`ProxyConfig::parse` accepts every common spelling and is the single parser
-used by the launcher, the proxy-auth extension, the Juggler driver and the
-CLI:
-
-```rust
-use camoufox::ProxyConfig;
-
-// host:port defaults to http://; user:pass@ is lifted into the fields
-// (percent-decoded); socks5h/socks4a and IPv6 hosts are understood.
-let proxy = ProxyConfig::parse("socks5://user:p%40ss@10.0.0.1:1080")?
-    .with_bypass("localhost,*.internal");
-assert_eq!(proxy.server, "socks5://10.0.0.1:1080");
-assert_eq!(proxy.password.as_deref(), Some("p@ss"));
-
-let endpoint = proxy.endpoint()?; // scheme, host, port, effective credentials
-let url = proxy.to_url();         // credentials re-embedded, percent-encoded
-```
-
-Supported schemes are `http` (the default, port 80), `https` (port 443),
-`socks5`/`socks5h` and `socks4`/`socks4a` (a port is required). Explicit
-`username`/`password` fields win over credentials embedded in `server`.
-
-### Authenticated proxies
-
-Firefox ignores credentials in `--proxy-server`. Two native paths make
-`user:pass@host:port` work:
-
-- **Juggler driver** — credentials go to `Browser.setBrowserProxy`; the
-  protocol answers the proxy auth prompts itself.
-- **Direct launch** (`camoufox test`) — a generated proxy-auth WebExtension
-  (`camoufox::proxyauth`) configures the proxy through `proxy.onRequest` and
-  answers the auth challenge through `webRequest.onAuthRequired`. No external
-  driver needed.
-  The extension is written inside the launch's profile directory with
-  owner-only permissions (`0700`/`0600` on Unix), so the credentials are
-  removed together with temporary profiles.
 
 ## Environment
 
@@ -782,17 +145,6 @@ cargo test --workspace -- --ignored
 
 The `Integration` workflow runs them nightly (and on demand) on Linux,
 macOS and Windows.
-
-## Notes
-
-- The Juggler pipe transport works on Unix (FDs 3/4, moved into place in a
-  `pre_exec` hook) and Windows (the pipes are handed over as CRT fds 3/4
-  through `STARTUPINFO.lpReserved2`, the same mechanism Node/libuv uses).
-- Firefox caps cookie expiry at ~400 days; session restore clamps far-future
-  cookies to stay under the cap.
-- With a persistent profile (`persistent_profile`), pages run in the default
-  browser context so cookies/local storage/history land in the profile
-  directory and survive restarts.
 
 ## Roadmap
 
