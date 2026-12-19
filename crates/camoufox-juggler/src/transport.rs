@@ -23,14 +23,31 @@ use crate::process::BrowserProcess;
 /// The ready line Firefox prints once the pipe is listening.
 pub const JUGGLER_READY_LINE: &str = "Juggler listening to the pipe";
 
+/// Our write end of the command pipe.
+///
+/// On Unix this is a non-blocking pipe driven by the tokio reactor
+/// (`tokio::net::unix::pipe`), so reads and writes don't occupy blocking
+/// threads the way `tokio::fs::File` does.
+#[cfg(unix)]
+pub type PipeWriter = tokio::net::unix::pipe::Sender;
+/// Our read end of the response pipe (see [`PipeWriter`]).
+#[cfg(unix)]
+pub type PipeReader = tokio::net::unix::pipe::Receiver;
+/// Our write end of the command pipe (anonymous pipe handle).
+#[cfg(not(unix))]
+pub type PipeWriter = tokio::fs::File;
+/// Our read end of the response pipe (anonymous pipe handle).
+#[cfg(not(unix))]
+pub type PipeReader = tokio::fs::File;
+
 /// A spawned browser process with the Juggler pipe wired up.
 pub struct PipeTransport {
     /// The browser process.
     pub child: BrowserProcess,
     /// Write end → browser command input (fd 3 on the browser side).
-    pub write: tokio::fs::File,
+    pub write: PipeWriter,
     /// Read end ← browser responses/events (fd 4 on the browser side).
-    pub read: tokio::fs::File,
+    pub read: PipeReader,
     /// Set once the browser printed the ready line.
     pub ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -136,12 +153,18 @@ async fn spawn_unix(
     drop(a_read);
     drop(b_write);
 
+    // Our ends become non-blocking, reactor-driven pipes.
+    let write = PipeWriter::from_owned_fd(a_write)
+        .map_err(|e| JugglerError::Io(format!("command pipe: {e}")))?;
+    let read = PipeReader::from_owned_fd(b_read)
+        .map_err(|e| JugglerError::Io(format!("response pipe: {e}")))?;
+
     let child = BrowserProcess::from_child(child);
     let (child, ready) = spawn_output_drain(child);
     Ok(PipeTransport {
         child,
-        write: tokio::fs::File::from(std::fs::File::from(a_write)),
-        read: tokio::fs::File::from(std::fs::File::from(b_read)),
+        write,
+        read,
         ready,
     })
 }

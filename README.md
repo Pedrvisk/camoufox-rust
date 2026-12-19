@@ -848,8 +848,10 @@ Items marked ✅ are done.
 - **Errors:** variants carrying data (method, code, timeout) instead of
   `String`.
 - **Logging:** `tracing` with per-browser and per-page spans.
-- **Unix pipe:** `tokio::net::unix::pipe` instead of `tokio::fs::File`, and
-  a `\0` scan that doesn't rescan the buffer.
+- ✅ **Unix pipe:** `tokio::net::unix::pipe` instead of `tokio::fs::File`
+  (no blocking-pool threads), and a `\0` scan that reads each byte once and
+  drains consumed frames in one go. The frame cap went from 8 MiB to
+  256 MiB so large base64 screenshots fit.
 
 #### 5. New features
 

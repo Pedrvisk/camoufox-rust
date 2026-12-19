@@ -15,11 +15,18 @@ use crate::protocol::{self, Event, ROOT_SESSION};
 /// Maximum buffered events for sessions without a subscriber yet.
 const BACKLOG_CAP: usize = 4096;
 
+/// Largest frame accepted without a terminating NUL (full-page
+/// screenshots travel base64-encoded, so this is generous).
+const MAX_FRAME_BYTES: usize = 256 * 1024 * 1024;
+
+/// Boxed write half of the transport.
+type Writer = Box<dyn tokio::io::AsyncWrite + Send + Unpin>;
+
 /// Default per-command timeout.
 pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct ConnectionInner {
-    writer: tokio::sync::Mutex<tokio::fs::File>,
+    writer: tokio::sync::Mutex<Writer>,
     next_id: AtomicI64,
     pending: Mutex<HashMap<i64, oneshot::Sender<Value>>>,
     subscribers: Mutex<HashMap<String, tokio::sync::mpsc::UnboundedSender<Event>>>,
@@ -33,10 +40,15 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Starts the reader loop over the transport's pipe ends.
-    pub fn new(write: tokio::fs::File, read: tokio::fs::File) -> Self {
+    /// Starts the reader loop over the transport's pipe ends (any async
+    /// byte streams: Unix pipes, Windows pipe handles, test doubles).
+    pub fn new<W, R>(write: W, read: R) -> Self
+    where
+        W: tokio::io::AsyncWrite + Send + Unpin + 'static,
+        R: tokio::io::AsyncRead + Send + Unpin + 'static,
+    {
         let inner = Arc::new(ConnectionInner {
-            writer: tokio::sync::Mutex::new(write),
+            writer: tokio::sync::Mutex::new(Box::new(write)),
             next_id: AtomicI64::new(0),
             pending: Mutex::new(HashMap::new()),
             subscribers: Mutex::new(HashMap::new()),
@@ -158,28 +170,67 @@ async fn write_frame(inner: &ConnectionInner, message: &Value) -> Result<()> {
     Ok(())
 }
 
-async fn read_loop(read: tokio::fs::File, inner: Arc<ConnectionInner>) {
-    let mut reader = read;
-    let mut buffer: Vec<u8> = Vec::with_capacity(8 * 1024);
-    let mut chunk = [0u8; 8 * 1024];
+/// Splits the NUL-delimited byte stream into frames.
+///
+/// Each byte is scanned once: `scanned` remembers where the previous
+/// search stopped, and consumed frames are removed in one `drain` per
+/// read instead of one per frame.
+#[derive(Default)]
+struct FrameBuffer {
+    buffer: Vec<u8>,
+    scanned: usize,
+}
+
+impl FrameBuffer {
+    /// Appends `bytes` and calls `on_frame` for every complete, non-empty
+    /// frame. Returns `false` when an unterminated frame grew past
+    /// `max_frame` (the partial frame is then discarded).
+    fn push(&mut self, bytes: &[u8], max_frame: usize, mut on_frame: impl FnMut(&[u8])) -> bool {
+        self.buffer.extend_from_slice(bytes);
+        let mut start = 0;
+        let mut search = self.scanned;
+        while let Some(offset) = self.buffer[search..].iter().position(|&b| b == 0) {
+            let end = search + offset;
+            if end > start {
+                on_frame(&self.buffer[start..end]);
+            }
+            start = end + 1;
+            search = start;
+        }
+        if start > 0 {
+            self.buffer.drain(..start);
+        }
+        self.scanned = self.buffer.len();
+        if self.buffer.len() > max_frame {
+            self.buffer.clear();
+            self.scanned = 0;
+            return false;
+        }
+        true
+    }
+}
+
+async fn read_loop<R>(mut reader: R, inner: Arc<ConnectionInner>)
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let mut frames = FrameBuffer::default();
+    let mut chunk = vec![0u8; 64 * 1024];
     loop {
         match reader.read(&mut chunk).await {
             Ok(0) => break,
             Ok(n) => {
-                buffer.extend_from_slice(&chunk[..n]);
-                while let Some(position) = buffer.iter().position(|&b| b == 0) {
-                    let frame: Vec<u8> = buffer.drain(..=position).collect();
-                    if frame.len() <= 1 {
-                        continue;
-                    }
-                    match serde_json::from_slice::<Value>(&frame[..frame.len() - 1]) {
-                        Ok(message) => dispatch(inner.clone(), message),
-                        Err(e) => log::warn!("juggler: unparseable frame: {e}"),
-                    }
-                }
-                if buffer.len() > 8 * 1024 * 1024 {
+                let within_limit =
+                    frames.push(
+                        &chunk[..n],
+                        MAX_FRAME_BYTES,
+                        |frame| match serde_json::from_slice::<Value>(frame) {
+                            Ok(message) => dispatch(inner.clone(), message),
+                            Err(e) => log::warn!("juggler: unparseable frame: {e}"),
+                        },
+                    );
+                if !within_limit {
                     log::error!("juggler: oversized frame without NUL, dropping");
-                    buffer.clear();
                 }
             }
             Err(e) => {
@@ -265,8 +316,8 @@ pub(crate) mod tests {
         // duration by leaking it (writes would otherwise fail with EPIPE).
         std::mem::forget(_from_conn_read);
         let connection = Connection::new(
-            tokio::fs::File::from(std::fs::File::from(from_conn_write)),
-            tokio::fs::File::from(std::fs::File::from(to_conn_read)),
+            tokio::net::unix::pipe::Sender::from_owned_fd(from_conn_write).unwrap(),
+            tokio::net::unix::pipe::Receiver::from_owned_fd(to_conn_read).unwrap(),
         );
         let feeder = tokio::fs::File::from(std::fs::File::from(to_conn_write));
         (connection, feeder)
@@ -278,6 +329,27 @@ pub(crate) mod tests {
         bytes.push(0);
         feeder.write_all(&bytes).await.unwrap();
         feeder.flush().await.unwrap();
+    }
+
+    #[test]
+    fn frame_buffer_splits_across_reads() {
+        let mut frames = FrameBuffer::default();
+        let mut seen: Vec<String> = Vec::new();
+        let mut collect = |bytes: &[u8]| seen.push(String::from_utf8(bytes.to_vec()).unwrap());
+        assert!(frames.push(b"{\"a\":1}\0{\"b\"", 1024, &mut collect));
+        assert!(frames.push(b":2}\0\0{\"c\":3}\0", 1024, &mut collect));
+        assert!(frames.push(b"{\"d\"", 1024, &mut collect));
+        assert_eq!(seen, ["{\"a\":1}", "{\"b\":2}", "{\"c\":3}"]);
+        assert_eq!(frames.buffer, b"{\"d\"");
+        assert_eq!(frames.scanned, frames.buffer.len());
+
+        // An unterminated frame past the limit is dropped; the stream
+        // recovers at the next NUL-delimited frame.
+        let mut frames = FrameBuffer::default();
+        let mut seen = 0;
+        assert!(!frames.push(&[b'x'; 32], 16, |_| seen += 1));
+        assert!(frames.push(b"\0{}\0", 16, |_| seen += 1));
+        assert_eq!(seen, 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
