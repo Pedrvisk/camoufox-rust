@@ -61,6 +61,7 @@ camoufox persona list [--store sqlite]
 camoufox persona show <id>
 camoufox persona delete <id>
 camoufox persona where
+camoufox persona metrics [--store sqlite] [--sort block-rate|visits|last-used|id] [--json]
 ```
 
 ### Persona stores
@@ -97,6 +98,17 @@ Runnable programs live in
 | `orchestrator` | one persona per domain, concurrent sessions, persistent rotation |
 | `har` | recording a page load to a `.har` file |
 | `cloudflare` | getting through Cloudflare challenges |
+| `frames` | finding an iframe's frame, locators and `evaluate` inside it |
+| `drag_and_drop` | `locator.drag_to` and `page.drag_and_drop_with` on a kanban board |
+| `keyboard_mouse` | clicking, select-all, typing, Enter and wheel scrolling |
+| `offline` | `page.set_offline` and what the page sees |
+| `basic_auth` | `HttpCredentials` for a page behind HTTP basic auth |
+| `intercept` | blocking requests, fulfilling one locally, passing the rest |
+| `session_state` | saving cookies and local storage, restoring them in another browser |
+| `screenshot` | PNG/JPEG screenshots, mobile viewport, dark mode |
+| `page_pool` | visiting many URLs with a few reused pages |
+| `browser_pool` | reusing whole browsers across orchestrated sessions |
+| `persona_metrics` | recording outcomes, retiring personas, reading metrics |
 
 ```bash
 cargo run -p camoufox-juggler --example scrape -- https://news.ycombinator.com ".titleline > a"
@@ -286,6 +298,30 @@ for (persona, m) in orchestrator.metrics().await {
     println!("{persona}: {} visits, {:.0}% blocked, {:.0}% challenges passed",
         m.visits, m.block_rate() * 100.0, m.challenge_pass_rate() * 100.0);
 }
+```
+
+Personas whose block rate climbs can be benched automatically: rested for
+a while or retired for good. Benched personas are skipped when a session
+picks its persona, and a fresh one is generated if nothing else is left.
+
+```rust
+use camoufox_juggler::orchestrator::{RetireAction, RetirementPolicy};
+
+orchestrator.set_retirement_policy(Some(RetirementPolicy {
+    max_block_rate: 0.3,   // blocked on more than 30% of visits…
+    min_visits: 20,        // …once it has at least 20 visits
+    action: RetireAction::Rest(Duration::from_secs(6 * 3600)), // or ::Retire
+}));
+println!("{:?} {:?}", orchestrator.resting().await, orchestrator.retired().await);
+orchestrator.reinstate("persona-shop.example").await?; // back into rotation
+```
+
+The same numbers from the command line:
+
+```bash
+camoufox persona metrics --store sqlite
+# PERSONA                  SESSIONS  VISITS  BLOCKED CHALLENGES  PASSED RESTARTS LAST USED  STATUS
+# persona-shop.example           12      40      35%          6     83%        1 2026-12-19 resting until 2026-12-19 20:00 UTC
 ```
 
 ### Health checks and restarts
@@ -928,10 +964,18 @@ Implemented in this release:
     (`BrowserPoolOptions`, `close_idle`, `JugglerBrowser::close_pages`)
 44. **Live tests on every OS** — the nightly `Integration` workflow runs
     the browser tests on Linux, macOS and Windows
+45. **More typed protocol** — input dispatch, screencast, permissions and
+    downloads go through `protocol::commands` structs
+46. **Persona retirement** — `RetirementPolicy` rests or retires personas
+    whose block rate climbs (`resting`, `retired`, `reinstate`)
+47. **`camoufox persona metrics`** — per-persona table or JSON from the CLI
+48. **More examples** — frames, drag & drop, input, offline, basic auth,
+    interception, session state, screenshots, page and browser pools,
+    persona metrics
 
 Ideas for future releases:
 
-- Typed structs for the remaining protocol commands (input dispatch,
-  screencast, permissions, downloads)
-- Retire or rest personas automatically when their block rate climbs
-- `camoufox persona metrics` in the CLI
+- Typed structs for the last untyped commands (cookies, interception,
+  dialogs, bindings, workers)
+- Record screencast frames to a video file
+- Per-persona proxy assignment, with proxies benched like personas

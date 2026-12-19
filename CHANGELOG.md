@@ -23,11 +23,32 @@ workspace.
 - `JugglerBrowser::close_pages` and `open_pages`: close everything opened
   through `new_page` (and its browser contexts) without closing the
   browser.
-- Typed protocol commands `SetHttpCredentials`, `SetOnlineOverride` and
-  `RemoveBrowserContext`.
+- Persona retirement: `Orchestrator::set_retirement_policy` with
+  `RetirementPolicy` / `RetireAction` rests or retires personas whose block
+  rate climbs; benched personas are skipped when picking a persona. Also
+  `Orchestrator::resting`, `retired` and `reinstate`, and
+  `RotationBookkeeping::load` / `is_benched`.
+- `camoufox persona metrics [--store] [--sort] [--json]` prints per-persona
+  visits, block rate, challenges, restarts and retirement status.
+- Typed protocol commands `SetHttpCredentials`, `SetOnlineOverride`,
+  `RemoveBrowserContext`, input dispatch (`DispatchMouseEvent`,
+  `DispatchKeyEvent`, `DispatchWheelEvent`, `DispatchTapEvent`,
+  `DispatchTouchEvent`), screencast (`StartScreencast`, `StopScreencast`,
+  `ScreencastFrameAck`), permissions (`GrantPermissions`,
+  `ResetPermissions`) and downloads (`SetDownloadOptions`,
+  `CancelDownload`).
+- Examples: `frames`, `drag_and_drop`, `keyboard_mouse`, `offline`,
+  `basic_auth`, `intercept`, `session_state`, `screenshot`, `page_pool`,
+  `browser_pool`, `persona_metrics`.
 
 ### Changed
 
+- `camoufox persona list` no longer shows the orchestrator's internal
+  bookkeeping record.
+- `RotationBookkeeping` gained `retired`, `resting` and `rest_baseline`
+  fields; code building it with a struct literal needs
+  `..Default::default()`.
+- `Permission` now serializes to Firefox's permission names (`geo`, …).
 - The nightly `Integration` workflow runs the live browser tests on macOS
   and Windows as well as Linux; the live tests find the browser through
   `camoufox_pkgman::install_dir()` on every OS.
