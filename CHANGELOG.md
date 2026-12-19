@@ -141,6 +141,8 @@ workspace.
 
 ### Changed
 
+- README: the Roadmap ("Implemented in this release" and the ideas list)
+  is now a single Features list.
 - Docs split per crate: every crate has its own `README.md` (also its
   crates.io page) with the detailed docs and links back to the main
   README, which is now an overview with a crate table, quick start and the

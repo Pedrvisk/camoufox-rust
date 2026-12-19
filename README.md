@@ -155,194 +155,187 @@ cargo test --workspace -- --ignored
 The `Integration` workflow runs them nightly (and on demand) on Linux,
 macOS and Windows.
 
-## Roadmap
+## Features
 
-Implemented in this release:
-
-1. **Native Juggler/CDP driver** — `camoufox-juggler` speaks Firefox's
-   Juggler protocol over its pipe transport (NUL-delimited JSON),
-   closing the automation loop with zero Playwright dependency
-2. **Fingerprint injection verification** — `camoufox verify` /
-   `verify_fingerprint` asserts the running browser's `navigator.userAgent`,
-   platform, oscpu, screen dimensions, … match the generated fingerprint
-   (live integration test included)
-3. **Cookie/storage persistence API** — persistent profiles (`user.js`
-   re-materialized each launch, default-context pages) plus session
-   snapshots (cookies + local storage) saved/restored per persona
-4. **Authenticated proxy support** — credentials via
-   `Browser.setBrowserProxy` (driver path) or a generated proxy-auth
-   WebExtension (driverless path)
-5. **Fingerprint cache** — personas persisted keyed by seed through
-   pluggable storage providers (file / SQLite / MySQL / S3 / custom),
-   enabling stable personas across runs
-6. **Windows support for the Juggler pipe transport** — the transport
-   creates anonymous pipes and delivers them as CRT file descriptors 3/4
-   through `STARTUPINFO.lpReserved2` (the MSVCRT fd-inheritance blob
-   libuv writes when Node spawns Firefox), so `launch_with_juggler`
-   works on Windows as well as Unix
-7. **Network events & request interception** — `page.network_events()`
-   streams typed `Network.*` events (requests, responses, failures,
-   timings) and `page.set_request_interception(true)` routes requests
-   through `InterceptedRequest` handles: continue (with URL/method/
-   header/body overrides), fulfill (synthetic responses) or abort
-8. **Persona rotation policies** — `camoufox_core::rotation` decides when
-   to move to a fresh identity: per-domain (sticky site↔persona binding,
-   fresh persona per new site), time-based (max persona age) and
-   usage-based (max launches per persona), combinable with `Any`
-9. **WebSocket monitoring** — `NetworkEvent::WebSocket*` variants surface
-   socket lifecycle (created/opened/closed) and frames (sent/received,
-   opcode + payload) from `Page.webSocket*` events
-10. **HAR export** — `camoufox_juggler::har::HarLog` records network events
-    into a HAR 1.2 document (pages, entries, request/response headers,
-    bodies, query strings, WebSocket messages); the CLI's
-    `camoufox launch --har session.har` records traffic automatically
-11. **Multi-browser orchestration** — `camoufox_juggler::orchestrator`
-    runs a pool of persona-driven browsers: per-domain session launching,
-    rotation-policy-driven persona selection, and rotation state (use
-    counters + domain assignments) persisted in the persona store
-12. **Input APIs** — `JugglerPage` dispatches synthesized input events:
-    mouse (`click`, `double_click`, `mouse_down/move/up`), keyboard
-    (`press_key`, `type_text`, `key_down/up` with modifier support),
-    touch (`tap`, `touch_event`) and scrolling (`wheel`), through
-    `Page.dispatch*Event` / `Page.insertText`
-13. **Download management** — `browser.set_download_options` configures
-    `saveToDisk`/`cancel` behavior, `browser.download_events()` streams
-    `downloadCreated`/`downloadFinished` and `browser.cancel_download`
-    aborts in-flight downloads
-14. **WebSocket message injection** — `page.enable_websocket_injection()`
-    installs a hook that registers live sockets;
-    `page.send_websocket_message(url, text)` (or `send_websocket_binary`)
-    sends client→server frames as the page, and `page.live_websockets()`
-    lists open sockets with their readyState
-15. **Screencast streaming** — `page.start_screencast(width, height,
-    quality)` starts JPEG frame capture; `page.screencast_frames()`
-    delivers decoded frames (with device dimensions and timestamps),
-    auto-acked through `Page.screencastFrameAck` so capture keeps flowing
-16. **File chooser interception** — `page.set_intercept_file_chooser(true)`
-    intercepts `<input type=file>` clicks; `page.wait_for_file_chooser()`
-    returns a `FileChooser` handle whose `set_files(&[paths])` feeds
-    absolute local paths into the input (`Page.setFileInputFiles`)
-17. **Worker messaging** — `page.workers()` lists live web workers,
-    `page.worker_events()` streams created/destroyed/message events
-    (workers are torn down when their frame navigates), and
-    `page.send_message_to_worker(id, msg)` tunnels messages through
-    `Page.sendMessageToWorker` (the channel Playwright uses to drive a
-    full Juggler session inside workers; payloads are conventionally JSON
-    strings)
-18. **Touch capability override** — `browser.set_touch_override(ctx,
-    has_touch)` / `page.set_touch_override(has_touch)` toggle a context's
-    touch capability (`Browser.setTouchOverride`), making content behave
-    as a touch device (`pointer: coarse`, DOM touch events) — the missing
-    piece for full mobile emulation alongside the input APIs
-19. **Emulated media & color scheme** — `page.emulate_media(&media)`
-    emulates media type (`screen`/`print`), color scheme, reduced motion,
-    forced colors and contrast (`Page.setEmulatedMedia`), with
-    `EmulatedMedia` presets (`dark_mode`, `print`, `reset`) and builder
-    methods
-20. **DOM helpers** — `page.query_object_id(selector)` resolves elements
-    to remote object ids; `page.content_quads` / `page.element_quads`
-    fetch layout geometry (`Page.getContentQuads`, with
-    `bounding_box`/`center` helpers for click targeting);
-    `page.scroll_into_view`, `page.describe_node` (owner/content frame)
-    and `page.adopt_node` (cross-context node adoption)
-21. **Console capture** — `page.console_messages()` streams
-    `Runtime.console` events as typed `ConsoleMessage`s: level
-    (log/info/warning/error/debug/trace/…), rendered arguments, source
-    URL/line/column; Juggler's internal `warn` is normalized to
-    `warning` (Playwright parity)
-22. **Crash/close observability** — `page.is_crashed()` /
-    `page.wait_for_crash(timeout)` surface `Page.crashed` (tab crashes),
-    and `page.wait_for_close(timeout)` waits for target detachment
-    (`Browser.detachedFromTarget`)
-23. **Window management** — `page.set_viewport_size(w, h)` /
-    `page.reset_viewport()` (`Page.setViewportSize`), `page.set_zoom(z)`
-    (`Page.setZoom`, validated against the browser's 0.3–5.0 range) and
-    `page.bring_to_front()` (`Page.bringToFront`)
-24. **Page bindings** — `page.add_binding(name)` exposes
-    `window.<name>` into every execution context (`Page.addBinding`);
-    invocations stream through `page.binding_calls()` as `BindingCall`s
-    (name + first-argument payload); `add_binding_with_script` supports
-    custom worlds and setup scripts for promise-based wrappers
-25. **Context permissions** — `browser.grant_permissions(ctx, origin,
-    &[Permission])` grants Firefox's supported set (geolocation,
-    desktop notifications, local/loopback network) per origin or `'*'`
-    (`Browser.grantPermissions`); `browser.reset_permissions(ctx)`
-    clears them
-26. **Extra HTTP headers & cache control** — context-level
-    `browser.set_extra_http_headers(ctx, headers)` and page-level
-    `page.set_extra_http_headers(headers)`
-    (`Browser.setExtraHTTPHeaders` / `Network.setExtraHTTPHeaders`),
-    plus `browser.clear_cache()` and `browser.set_cache_disabled(ctx,
-    disabled)`
-27. **Cloudflare challenge solving** — `camoufox_juggler::cloudflare`
-    detects interstitial and Turnstile challenges from main-frame
-    markers, waits for automatic fingerprint clearance, and clicks the
-    Turnstile checkbox with a bezier humanized cursor (viewport-
-    coordinate mouse events, no cross-origin frame access); the CLI's
-    `camoufox launch --solve-cloudflare` wires it end-to-end
-
-28. **Auto-waiting selectors** — `page.locator(css)` re-queries on every
-    action and waits until the element is attached, visible, enabled and
-    editable before `click`, `fill`, `hover`, `press`, `text_content`…;
-    `page.wait_for_selector` and `ElementState` waits
-29. **Frames** — `page.frames()`, `page.frame_for_element(css)`,
-    `page.wait_for_frame(url)` and `Frame` handles with `evaluate`,
-    `content` and frame-scoped locators that click inside iframes
-30. **Popups** — `browser.popup_events()` yields pages opened by content
-    (`window.open`, `target=_blank`)
-31. **One proxy parser** — `ProxyConfig::parse` (built on `url`) handles
-    every spelling (credentials, percent-encoding, IPv6, socks5h/socks4a,
-    default ports) for the launcher, the auth extension, the driver and
-    the CLI
-32. **`LaunchOptions::builder()`** — chainable, validating builder for the
-    30+ launch options
-33. **Page pools** — `PagePool` / `session.page_pool(..)` reuse idle pages
-    across many URLs with caps on pages, idle pages and uses
-34. **Health checks & restarts** — `browser.health_check`,
-    `page.health_check` and `session.ensure_healthy`, which relaunches a
-    hung or crashed browser with the same persona
-35. **Per-persona metrics** — visits, blocks and Cloudflare challenges per
-    persona, persisted with the rotation state (`orchestrator.metrics()`)
-36. **Typed protocol & errors** — `protocol::commands` / `Connection::call`,
-    `protocol::events` / `Event::decode`, and `JugglerError` variants that
-    carry the method, message and timeout
-37. **`tracing` logging** — `browser{pid, version}` and `page{target}`
-    spans; reactor-driven Unix pipes for the transport
-38. **Robust install** — atomic, streamed browser installs; proxy
-    credentials kept in the launch profile with owner-only permissions;
-    cached GeoIP reader; SQLite off the async runtime
-39. **Examples & releases** — runnable programs in
-    `examples/`, prebuilt CLI binaries for Linux,
-    macOS and Windows on every GitHub Release
-40. **Drag & drop** — `page.drag_and_drop(from, to)` and
-    `locator.drag_to(&target)` fire real HTML5 drag events through
-    Juggler's native drag session (`Page.dispatchMouseEvent`, which drives
-    `dispatchDragEvent` in the content process)
-41. **HTTP basic auth** — `set_http_credentials` on pages and browsers
-    (`Browser.setHTTPCredentials`), optionally scoped to one origin
-42. **Online/offline emulation** — `set_offline` / `set_online_override`
-    (`Browser.setOnlineOverride`)
-43. **Browser pools** — `Orchestrator::with_browser_pool` keeps browsers
-    alive between sessions and reuses them for the same persona
-    (`BrowserPoolOptions`, `close_idle`, `JugglerBrowser::close_pages`)
-44. **Live tests on every OS** — the nightly `Integration` workflow runs
-    the browser tests on Linux, macOS and Windows
-45. **More typed protocol** — input dispatch, screencast, permissions and
-    downloads go through `protocol::commands` structs
-46. **Persona retirement** — `RetirementPolicy` rests or retires personas
-    whose block rate climbs (`resting`, `retired`, `reinstate`)
-47. **`camoufox persona metrics`** — per-persona table or JSON from the CLI
-48. **More examples** — frames, drag & drop, input, offline, basic auth,
-    interception, session state, screenshots, page and browser pools,
-    persona metrics
-49. **Fully typed protocol** — cookies (`Cookie`, `cookie_list`,
-    `add_cookies`, `clear_cookies`), interception, dialogs, bindings,
-    workers, media, zoom and cache all go through `protocol::commands`
-50. **Video recording** — `page.record_video(path, VideoOptions)` writes
-    the screencast to `.avi` (built-in Motion-JPEG writer) or, through
-    ffmpeg, to `.mp4`/`.webm`/`.gif`; `VideoWriter` encodes frames you
-    collect yourself
-
-Ideas for future releases:
-
-- Per-persona proxy assignment, with proxies benched like personas
+- **Native Juggler/CDP driver** — `camoufox-juggler` speaks Firefox's
+  Juggler protocol over its pipe transport (NUL-delimited JSON),
+  closing the automation loop with zero Playwright dependency
+- **Fingerprint injection verification** — `camoufox verify` /
+  `verify_fingerprint` asserts the running browser's `navigator.userAgent`,
+  platform, oscpu, screen dimensions, … match the generated fingerprint
+  (live integration test included)
+- **Cookie/storage persistence API** — persistent profiles (`user.js`
+  re-materialized each launch, default-context pages) plus session
+  snapshots (cookies + local storage) saved/restored per persona
+- **Authenticated proxy support** — credentials via
+  `Browser.setBrowserProxy` (driver path) or a generated proxy-auth
+  WebExtension (driverless path)
+- **Fingerprint cache** — personas persisted keyed by seed through
+  pluggable storage providers (file / SQLite / MySQL / S3 / custom),
+  enabling stable personas across runs
+- **Windows support for the Juggler pipe transport** — the transport
+  creates anonymous pipes and delivers them as CRT file descriptors 3/4
+  through `STARTUPINFO.lpReserved2` (the MSVCRT fd-inheritance blob
+  libuv writes when Node spawns Firefox), so `launch_with_juggler`
+  works on Windows as well as Unix
+- **Network events & request interception** — `page.network_events()`
+  streams typed `Network.*` events (requests, responses, failures,
+  timings) and `page.set_request_interception(true)` routes requests
+  through `InterceptedRequest` handles: continue (with URL/method/
+  header/body overrides), fulfill (synthetic responses) or abort
+- **Persona rotation policies** — `camoufox_core::rotation` decides when
+  to move to a fresh identity: per-domain (sticky site↔persona binding,
+  fresh persona per new site), time-based (max persona age) and
+  usage-based (max launches per persona), combinable with `Any`
+- **WebSocket monitoring** — `NetworkEvent::WebSocket*` variants surface
+  socket lifecycle (created/opened/closed) and frames (sent/received,
+  opcode + payload) from `Page.webSocket*` events
+- **HAR export** — `camoufox_juggler::har::HarLog` records network events
+  into a HAR 1.2 document (pages, entries, request/response headers,
+  bodies, query strings, WebSocket messages); the CLI's
+  `camoufox launch --har session.har` records traffic automatically
+- **Multi-browser orchestration** — `camoufox_juggler::orchestrator`
+  runs a pool of persona-driven browsers: per-domain session launching,
+  rotation-policy-driven persona selection, and rotation state (use
+  counters + domain assignments) persisted in the persona store
+- **Input APIs** — `JugglerPage` dispatches synthesized input events:
+  mouse (`click`, `double_click`, `mouse_down/move/up`), keyboard
+  (`press_key`, `type_text`, `key_down/up` with modifier support),
+  touch (`tap`, `touch_event`) and scrolling (`wheel`), through
+  `Page.dispatch*Event` / `Page.insertText`
+- **Download management** — `browser.set_download_options` configures
+  `saveToDisk`/`cancel` behavior, `browser.download_events()` streams
+  `downloadCreated`/`downloadFinished` and `browser.cancel_download`
+  aborts in-flight downloads
+- **WebSocket message injection** — `page.enable_websocket_injection()`
+  installs a hook that registers live sockets;
+  `page.send_websocket_message(url, text)` (or `send_websocket_binary`)
+  sends client→server frames as the page, and `page.live_websockets()`
+  lists open sockets with their readyState
+- **Screencast streaming** — `page.start_screencast(width, height,
+  quality)` starts JPEG frame capture; `page.screencast_frames()`
+  delivers decoded frames (with device dimensions and timestamps),
+  auto-acked through `Page.screencastFrameAck` so capture keeps flowing
+- **File chooser interception** — `page.set_intercept_file_chooser(true)`
+  intercepts `<input type=file>` clicks; `page.wait_for_file_chooser()`
+  returns a `FileChooser` handle whose `set_files(&[paths])` feeds
+  absolute local paths into the input (`Page.setFileInputFiles`)
+- **Worker messaging** — `page.workers()` lists live web workers,
+  `page.worker_events()` streams created/destroyed/message events
+  (workers are torn down when their frame navigates), and
+  `page.send_message_to_worker(id, msg)` tunnels messages through
+  `Page.sendMessageToWorker` (the channel Playwright uses to drive a
+  full Juggler session inside workers; payloads are conventionally JSON
+  strings)
+- **Touch capability override** — `browser.set_touch_override(ctx,
+  has_touch)` / `page.set_touch_override(has_touch)` toggle a context's
+  touch capability (`Browser.setTouchOverride`), making content behave
+  as a touch device (`pointer: coarse`, DOM touch events) — the missing
+  piece for full mobile emulation alongside the input APIs
+- **Emulated media & color scheme** — `page.emulate_media(&media)`
+  emulates media type (`screen`/`print`), color scheme, reduced motion,
+  forced colors and contrast (`Page.setEmulatedMedia`), with
+  `EmulatedMedia` presets (`dark_mode`, `print`, `reset`) and builder
+  methods
+- **DOM helpers** — `page.query_object_id(selector)` resolves elements
+  to remote object ids; `page.content_quads` / `page.element_quads`
+  fetch layout geometry (`Page.getContentQuads`, with
+  `bounding_box`/`center` helpers for click targeting);
+  `page.scroll_into_view`, `page.describe_node` (owner/content frame)
+  and `page.adopt_node` (cross-context node adoption)
+- **Console capture** — `page.console_messages()` streams
+  `Runtime.console` events as typed `ConsoleMessage`s: level
+  (log/info/warning/error/debug/trace/…), rendered arguments, source
+  URL/line/column; Juggler's internal `warn` is normalized to
+  `warning` (Playwright parity)
+- **Crash/close observability** — `page.is_crashed()` /
+  `page.wait_for_crash(timeout)` surface `Page.crashed` (tab crashes),
+  and `page.wait_for_close(timeout)` waits for target detachment
+  (`Browser.detachedFromTarget`)
+- **Window management** — `page.set_viewport_size(w, h)` /
+  `page.reset_viewport()` (`Page.setViewportSize`), `page.set_zoom(z)`
+  (`Page.setZoom`, validated against the browser's 0.3–5.0 range) and
+  `page.bring_to_front()` (`Page.bringToFront`)
+- **Page bindings** — `page.add_binding(name)` exposes
+  `window.<name>` into every execution context (`Page.addBinding`);
+  invocations stream through `page.binding_calls()` as `BindingCall`s
+  (name + first-argument payload); `add_binding_with_script` supports
+  custom worlds and setup scripts for promise-based wrappers
+- **Context permissions** — `browser.grant_permissions(ctx, origin,
+  &[Permission])` grants Firefox's supported set (geolocation,
+  desktop notifications, local/loopback network) per origin or `'*'`
+  (`Browser.grantPermissions`); `browser.reset_permissions(ctx)`
+  clears them
+- **Extra HTTP headers & cache control** — context-level
+  `browser.set_extra_http_headers(ctx, headers)` and page-level
+  `page.set_extra_http_headers(headers)`
+  (`Browser.setExtraHTTPHeaders` / `Network.setExtraHTTPHeaders`),
+  plus `browser.clear_cache()` and `browser.set_cache_disabled(ctx,
+  disabled)`
+- **Cloudflare challenge solving** — `camoufox_juggler::cloudflare`
+  detects interstitial and Turnstile challenges from main-frame
+  markers, waits for automatic fingerprint clearance, and clicks the
+  Turnstile checkbox with a bezier humanized cursor (viewport-
+  coordinate mouse events, no cross-origin frame access); the CLI's
+  `camoufox launch --solve-cloudflare` wires it end-to-end
+- **Auto-waiting selectors** — `page.locator(css)` re-queries on every
+  action and waits until the element is attached, visible, enabled and
+  editable before `click`, `fill`, `hover`, `press`, `text_content`…;
+  `page.wait_for_selector` and `ElementState` waits
+- **Frames** — `page.frames()`, `page.frame_for_element(css)`,
+  `page.wait_for_frame(url)` and `Frame` handles with `evaluate`,
+  `content` and frame-scoped locators that click inside iframes
+- **Popups** — `browser.popup_events()` yields pages opened by content
+  (`window.open`, `target=_blank`)
+- **One proxy parser** — `ProxyConfig::parse` (built on `url`) handles
+  every spelling (credentials, percent-encoding, IPv6, socks5h/socks4a,
+  default ports) for the launcher, the auth extension, the driver and
+  the CLI
+- **`LaunchOptions::builder()`** — chainable, validating builder for the
+  30+ launch options
+- **Page pools** — `PagePool` / `session.page_pool(..)` reuse idle pages
+  across many URLs with caps on pages, idle pages and uses
+- **Health checks & restarts** — `browser.health_check`,
+  `page.health_check` and `session.ensure_healthy`, which relaunches a
+  hung or crashed browser with the same persona
+- **Per-persona metrics** — visits, blocks and Cloudflare challenges per
+  persona, persisted with the rotation state (`orchestrator.metrics()`)
+- **Typed protocol & errors** — `protocol::commands` / `Connection::call`,
+  `protocol::events` / `Event::decode`, and `JugglerError` variants that
+  carry the method, message and timeout
+- **`tracing` logging** — `browser{pid, version}` and `page{target}`
+  spans; reactor-driven Unix pipes for the transport
+- **Robust install** — atomic, streamed browser installs; proxy
+  credentials kept in the launch profile with owner-only permissions;
+  cached GeoIP reader; SQLite off the async runtime
+- **Examples & releases** — runnable programs in
+  `examples/`, prebuilt CLI binaries for Linux,
+  macOS and Windows on every GitHub Release
+- **Drag & drop** — `page.drag_and_drop(from, to)` and
+  `locator.drag_to(&target)` fire real HTML5 drag events through
+  Juggler's native drag session (`Page.dispatchMouseEvent`, which drives
+  `dispatchDragEvent` in the content process)
+- **HTTP basic auth** — `set_http_credentials` on pages and browsers
+  (`Browser.setHTTPCredentials`), optionally scoped to one origin
+- **Online/offline emulation** — `set_offline` / `set_online_override`
+  (`Browser.setOnlineOverride`)
+- **Browser pools** — `Orchestrator::with_browser_pool` keeps browsers
+  alive between sessions and reuses them for the same persona
+  (`BrowserPoolOptions`, `close_idle`, `JugglerBrowser::close_pages`)
+- **Live tests on every OS** — the nightly `Integration` workflow runs
+  the browser tests on Linux, macOS and Windows
+- **Persona retirement** — `RetirementPolicy` rests or retires personas
+  whose block rate climbs (`resting`, `retired`, `reinstate`)
+- **`camoufox persona metrics`** — per-persona table or JSON from the CLI
+- **More examples** — frames, drag & drop, input, offline, basic auth,
+  interception, session state, screenshots, page and browser pools,
+  persona metrics
+- **Fully typed protocol** — every command goes through a
+  `protocol::commands` struct: input dispatch, screencast, permissions,
+  downloads, cookies (`Cookie`, `cookie_list`, `add_cookies`,
+  `clear_cookies`), interception, dialogs, bindings, workers, media, zoom
+  and cache
+- **Video recording** — `page.record_video(path, VideoOptions)` writes
+  the screencast to `.avi` (built-in Motion-JPEG writer) or, through
+  ffmpeg, to `.mp4`/`.webm`/`.gif`; `VideoWriter` encodes frames you
+  collect yourself
