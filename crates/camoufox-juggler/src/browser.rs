@@ -100,6 +100,10 @@ pub struct JugglerBrowser {
     profile: camoufox::launch::ProfileDir,
     /// `browser` span created by the driver.
     span: tracing::Span,
+    /// Pages opened through `new_page`, for [`JugglerBrowser::close_pages`].
+    opened_pages: std::sync::Mutex<Vec<std::sync::Weak<JugglerPage>>>,
+    /// Browser contexts created by `new_page` (non-persistent browsers).
+    opened_contexts: std::sync::Mutex<Vec<String>>,
 }
 
 impl JugglerBrowser {
@@ -179,7 +183,40 @@ impl JugglerBrowser {
             download_broadcast,
             profile,
             span: tracing::Span::current(),
+            opened_pages: std::sync::Mutex::new(Vec::new()),
+            opened_contexts: std::sync::Mutex::new(Vec::new()),
         }
+    }
+
+    /// Closes every page opened through [`JugglerBrowser::new_page`] and
+    /// removes the browser contexts created for them (with their cookies,
+    /// storage and popups), leaving the browser running and clean for
+    /// reuse. Pages already closed are skipped; errors are ignored.
+    pub async fn close_pages(&self) {
+        let pages: Vec<_> = std::mem::take(&mut *self.opened_pages.lock().unwrap());
+        let contexts: Vec<_> = std::mem::take(&mut *self.opened_contexts.lock().unwrap());
+        for page in pages.iter().filter_map(std::sync::Weak::upgrade) {
+            let _ = page.close().await;
+        }
+        for browser_context_id in contexts {
+            let command = commands::RemoveBrowserContext { browser_context_id };
+            let _ = self
+                .connection
+                .call(None, &command, DEFAULT_COMMAND_TIMEOUT)
+                .await;
+        }
+    }
+
+    /// Pages opened through [`JugglerBrowser::new_page`] that are still
+    /// referenced and not closed.
+    pub fn open_pages(&self) -> Vec<Arc<JugglerPage>> {
+        self.opened_pages
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+            .filter(|page| !page.is_detached())
+            .collect()
     }
 
     /// The `browser` tracing span (pid, version) that this browser's pages
@@ -465,6 +502,10 @@ impl JugglerBrowser {
                     DEFAULT_COMMAND_TIMEOUT,
                 )
                 .await?;
+            self.opened_contexts
+                .lock()
+                .unwrap()
+                .push(context.browser_context_id.clone());
             Some(context.browser_context_id)
         };
 
@@ -510,7 +551,7 @@ impl JugglerBrowser {
 
         let page_events = self.connection.subscribe(&session_id);
         // The page span is a child of the browser span.
-        Ok(self.span.in_scope(|| {
+        let page = self.span.in_scope(|| {
             JugglerPage::new(
                 self.connection.clone(),
                 session_id,
@@ -518,7 +559,12 @@ impl JugglerBrowser {
                 browser_context_id,
                 page_events,
             )
-        }))
+        });
+        let mut opened = self.opened_pages.lock().unwrap();
+        opened.retain(|page| page.strong_count() > 0);
+        opened.push(Arc::downgrade(&page));
+        drop(opened);
+        Ok(page)
     }
 
     /// Gracefully closes the browser and reaps the process.

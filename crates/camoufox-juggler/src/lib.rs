@@ -117,7 +117,9 @@ pub use network::{
     NetworkRequestFailed, NetworkRequestFinished, NetworkResponseInfo, RouteOverrides,
     WebSocketFrame, WebSocketInfo,
 };
-pub use orchestrator::{OrchestratedSession, Orchestrator, OrchestratorOptions};
+pub use orchestrator::{
+    BrowserPoolOptions, OrchestratedSession, Orchestrator, OrchestratorOptions,
+};
 pub use page::{Dialog, FileChooser, JugglerPage};
 pub use permission::Permission;
 pub use pool::{PagePool, PoolOptions, PooledPage};

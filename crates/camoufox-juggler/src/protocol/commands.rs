@@ -190,6 +190,15 @@ command!(
     BrowserContextCreated
 );
 
+/// `Browser.removeBrowserContext`: closes the context and its pages.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveBrowserContext {
+    /// Context to remove.
+    pub browser_context_id: String,
+}
+command!(RemoveBrowserContext, "Browser.removeBrowserContext", Empty);
+
 /// `Browser.newPage`.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
