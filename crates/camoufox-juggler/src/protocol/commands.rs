@@ -559,7 +559,8 @@ pub struct DispatchMouseEvent {
 }
 command!(DispatchMouseEvent, "Page.dispatchMouseEvent", Empty);
 
-/// `Page.dispatchKeyEvent`.
+/// `Page.dispatchKeyEvent`. Modifier state comes from the modifier keys
+/// pressed before (there is no `modifiers` field).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatchKeyEvent {
@@ -576,8 +577,6 @@ pub struct DispatchKeyEvent {
     pub code: String,
     /// Auto-repeat.
     pub repeat: bool,
-    /// Modifier bit mask.
-    pub modifiers: u64,
     /// Text inserted by the key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -823,12 +822,11 @@ mod tests {
                 location: 0,
                 code: "KeyA".into(),
                 repeat: false,
-                modifiers: 0,
                 text: None,
             })
             .unwrap(),
             json!({"type": "keydown", "key": "a", "keyCode": 65, "location": 0,
-                   "code": "KeyA", "repeat": false, "modifiers": 0})
+                   "code": "KeyA", "repeat": false})
         );
         assert_eq!(
             serde_json::to_value(DispatchWheelEvent {

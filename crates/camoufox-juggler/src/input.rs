@@ -199,9 +199,9 @@ enum KeyEventType {
 impl KeyEventType {
     fn as_str(self) -> &'static str {
         match self {
-            KeyEventType::Down => "keyDown",
-            KeyEventType::Up => "keyUp",
-            KeyEventType::RawKeyDown => "rawKeyDown",
+            // Juggler only knows `keydown` / `keyup`.
+            KeyEventType::Down | KeyEventType::RawKeyDown => "keydown",
+            KeyEventType::Up => "keyup",
         }
     }
 }
@@ -439,10 +439,8 @@ impl JugglerPage {
         let descriptor = KeyDescriptor::named(name);
         // Modifiers are dispatched as their own down/up pair first.
         self.hold_modifiers(modifiers).await?;
-        self.dispatch_key(KeyEventType::Down, &descriptor, modifiers)
-            .await?;
-        self.dispatch_key(KeyEventType::Up, &descriptor, modifiers)
-            .await?;
+        self.dispatch_key(KeyEventType::Down, &descriptor).await?;
+        self.dispatch_key(KeyEventType::Up, &descriptor).await?;
         self.release_modifiers(modifiers).await?;
         Ok(())
     }
@@ -466,21 +464,18 @@ impl JugglerPage {
 
     /// Dispatches a raw key down event.
     pub async fn key_down(&self, descriptor: &KeyDescriptor) -> Result<()> {
-        self.dispatch_key(KeyEventType::Down, descriptor, Modifiers::NONE)
-            .await
+        self.dispatch_key(KeyEventType::Down, descriptor).await
     }
 
     /// Dispatches a raw key up event.
     pub async fn key_up(&self, descriptor: &KeyDescriptor) -> Result<()> {
-        self.dispatch_key(KeyEventType::Up, descriptor, Modifiers::NONE)
-            .await
+        self.dispatch_key(KeyEventType::Up, descriptor).await
     }
 
     async fn dispatch_key(
         &self,
         event_type: KeyEventType,
         descriptor: &KeyDescriptor,
-        modifiers: Modifiers,
     ) -> Result<()> {
         let command = commands::DispatchKeyEvent {
             kind: event_type.as_str().to_string(),
@@ -489,7 +484,6 @@ impl JugglerPage {
             location: descriptor.location,
             code: descriptor.code.clone(),
             repeat: descriptor.repeat,
-            modifiers: modifiers.bits(),
             text: descriptor.text.clone(),
         };
         self.connection
@@ -506,7 +500,7 @@ impl JugglerPage {
             (Modifiers::SHIFT, KeyDescriptor::named("Shift")),
         ] {
             if modifiers.0 & flag.0 != 0 {
-                self.dispatch_key(KeyEventType::RawKeyDown, &descriptor, Modifiers::NONE)
+                self.dispatch_key(KeyEventType::RawKeyDown, &descriptor)
                     .await?;
             }
         }
@@ -521,8 +515,7 @@ impl JugglerPage {
             (Modifiers::ALT, KeyDescriptor::named("Alt")),
         ] {
             if modifiers.0 & flag.0 != 0 {
-                self.dispatch_key(KeyEventType::Up, &descriptor, Modifiers::NONE)
-                    .await?;
+                self.dispatch_key(KeyEventType::Up, &descriptor).await?;
             }
         }
         Ok(())

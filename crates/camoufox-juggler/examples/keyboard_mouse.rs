@@ -28,7 +28,12 @@ async fn main() -> Result<(), Error> {
 
     // Click into the field, select everything and type over it.
     page.locator("#q").click().await?;
-    page.press_key_with("a", Modifiers::CTRL).await?;
+    let select_all = if cfg!(target_os = "macos") {
+        Modifiers::META
+    } else {
+        Modifiers::CTRL
+    };
+    page.press_key_with("a", select_all).await?;
     page.type_text("typed by camoufox").await?;
     page.press_key("Enter").await?;
     println!("submitted: {}", page.locator("#out").inner_text().await?);

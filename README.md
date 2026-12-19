@@ -368,7 +368,7 @@ page.click_with(10.0, 10.0, MouseButton::Right, Modifiers::SHIFT).await?;
 
 // Keyboard
 page.type_text("hello world").await?;
-page.press_key_with("a", Modifiers::CTRL).await?; // select all
+page.press_key_with("a", Modifiers::CTRL).await?; // select all (Modifiers::META on macOS)
 
 // Scrolling
 page.wheel(320.0, 240.0, 0.0, -600.0).await?; // scroll up

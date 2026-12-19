@@ -5,6 +5,13 @@ workspace.
 
 ## [Unreleased]
 
+### Fixed
+
+- Keyboard input never reached the page: key events were sent as
+  `keyDown`/`keyUp`/`rawKeyDown` with a `modifiers` field, which Juggler
+  rejects. They are now `keydown`/`keyup` without it (`press_key`,
+  `press_key_with`, `key_down`, `key_up`, `Locator::press`).
+
 ### Added
 
 - Drag & drop: `JugglerPage::drag_and_drop` / `drag_and_drop_with` and
