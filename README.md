@@ -245,6 +245,30 @@ for session in sessions {
 }
 ```
 
+#### Browser pools
+
+A launch takes seconds; with a browser pool, closed sessions hand their
+browser back and the next session of the same persona reuses it. Pages and
+browser contexts are closed between sessions, and an idle browser is
+health-checked before it is handed out.
+
+```rust
+use camoufox_juggler::orchestrator::{BrowserPoolOptions, Orchestrator};
+
+let orchestrator = Orchestrator::with_browser_pool(options, BrowserPoolOptions {
+    max_idle: 4,                                   // idle browsers kept
+    max_uses: 20,                                  // sessions per browser
+    idle_timeout: Some(Duration::from_secs(300)),  // close stale browsers
+    ..Default::default()
+}).await?;
+
+let session = orchestrator.launch_for_domain("a.example").await?;
+// … session.reused_browser() / session.browser_uses() …
+session.close().await?;          // back to the pool instead of closed
+
+orchestrator.close_idle().await; // shut the pooled browsers down
+```
+
 ### Per-persona metrics
 
 ```rust
@@ -458,14 +482,14 @@ page.set_offline(false).await?;
 page.set_online_override(Some(OnlineOverride::Online)).await?;
 
 // Answer HTTP basic/digest auth challenges, optionally for one origin.
-page.set_http_credentials(Some(&[
-    HttpCredentials::new("user", "pass").for_origin("https://intranet.example"),
-])).await?;
+page.set_http_credentials(Some(
+    &HttpCredentials::new("user", "pass").for_origin("https://intranet.example"),
+)).await?;
 page.set_http_credentials(None).await?; // stop answering
 
 // The same calls exist on the browser for any context:
 browser.set_offline(None, true).await?;
-browser.set_http_credentials(None, Some(&[HttpCredentials::new("u", "p")])).await?;
+browser.set_http_credentials(None, Some(&HttpCredentials::new("u", "p"))).await?;
 ```
 
 These settings apply to the whole browser context, so pages sharing a
@@ -718,7 +742,8 @@ cargo run -p camoufox-cli -- fetch
 cargo test --workspace -- --ignored
 ```
 
-The `Integration` workflow runs them nightly (and on demand).
+The `Integration` workflow runs them nightly (and on demand) on Linux,
+macOS and Windows.
 
 ## Notes
 
@@ -898,6 +923,11 @@ Implemented in this release:
     (`Browser.setHTTPCredentials`), optionally scoped to one origin
 42. **Online/offline emulation** — `set_offline` / `set_online_override`
     (`Browser.setOnlineOverride`)
+43. **Browser pools** — `Orchestrator::with_browser_pool` keeps browsers
+    alive between sessions and reuses them for the same persona
+    (`BrowserPoolOptions`, `close_idle`, `JugglerBrowser::close_pages`)
+44. **Live tests on every OS** — the nightly `Integration` workflow runs
+    the browser tests on Linux, macOS and Windows
 
 Ideas for future releases:
 
@@ -905,5 +935,3 @@ Ideas for future releases:
   screencast, permissions, downloads)
 - Retire or rest personas automatically when their block rate climbs
 - `camoufox persona metrics` in the CLI
-- Browser pools in the orchestrator (reuse whole browsers across sessions)
-- Live browser tests in CI on macOS and Windows

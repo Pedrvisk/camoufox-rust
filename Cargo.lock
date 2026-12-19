@@ -302,6 +302,7 @@ dependencies = [
  "base64 0.22.1",
  "camoufox",
  "camoufox-core",
+ "camoufox-pkgman",
  "camoufox-store",
  "camoufox-virtdisplay",
  "futures-util",

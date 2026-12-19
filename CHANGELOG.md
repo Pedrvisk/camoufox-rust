@@ -15,7 +15,22 @@ workspace.
   optionally scoped to one origin.
 - Online/offline emulation: `set_offline` and `set_online_override` on
   `JugglerPage` and `JugglerBrowser` (`Browser.setOnlineOverride`).
-- Typed protocol commands `SetHttpCredentials` and `SetOnlineOverride`.
+- Browser pools: `Orchestrator::with_browser_pool(options, BrowserPoolOptions)`
+  returns closed sessions' browsers to a pool and reuses them for later
+  sessions of the same persona (`max_idle`, `max_uses`, `idle_timeout`,
+  health check before reuse), with `close_idle`, `idle_browsers`,
+  `OrchestratedSession::reused_browser` and `browser_uses`.
+- `JugglerBrowser::close_pages` and `open_pages`: close everything opened
+  through `new_page` (and its browser contexts) without closing the
+  browser.
+- Typed protocol commands `SetHttpCredentials`, `SetOnlineOverride` and
+  `RemoveBrowserContext`.
+
+### Changed
+
+- The nightly `Integration` workflow runs the live browser tests on macOS
+  and Windows as well as Linux; the live tests find the browser through
+  `camoufox_pkgman::install_dir()` on every OS.
 
 ## [0.10.0] - 2026-12-19
 
