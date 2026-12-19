@@ -170,6 +170,33 @@ impl JugglerPage {
         Ok(())
     }
 
+    /// Forces this page's browser context online or offline
+    /// (`Browser.setOnlineOverride`); `None` restores the real network
+    /// state. Applies to every page sharing the context.
+    pub async fn set_online_override(
+        &self,
+        online_override: Option<crate::protocol::commands::OnlineOverride>,
+    ) -> Result<()> {
+        let command = crate::protocol::commands::SetOnlineOverride {
+            browser_context_id: self.browser_context_id.clone(),
+            online_override,
+        };
+        self.connection
+            .call(None, &command, DEFAULT_COMMAND_TIMEOUT)
+            .await?;
+        Ok(())
+    }
+
+    /// Emulates losing the network (`true`) or restores it (`false`) for
+    /// this page's browser context: requests fail and `navigator.onLine`
+    /// is `false` while offline.
+    pub async fn set_offline(&self, offline: bool) -> Result<()> {
+        self.set_online_override(
+            offline.then_some(crate::protocol::commands::OnlineOverride::Offline),
+        )
+        .await
+    }
+
     /// Captures local storage entries for the current origin.
     pub async fn local_storage(
         &self,

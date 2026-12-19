@@ -245,6 +245,30 @@ command!(
     Empty
 );
 
+/// Network state forced by [`SetOnlineOverride`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OnlineOverride {
+    /// Report the network as online.
+    Online,
+    /// Report the network as offline: requests fail and
+    /// `navigator.onLine` is `false`.
+    Offline,
+}
+
+/// `Browser.setOnlineOverride`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetOnlineOverride {
+    /// Context (default context when absent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_context_id: Option<String>,
+    /// Forced state; `None` restores the real network state.
+    #[serde(rename = "override")]
+    pub online_override: Option<OnlineOverride>,
+}
+command!(SetOnlineOverride, "Browser.setOnlineOverride", Empty);
+
 // -- Page ----------------------------------------------------------------------
 
 /// `Page.navigate`.
@@ -507,6 +531,22 @@ mod tests {
             json!({"viewportSize": null})
         );
         assert_eq!(<Navigate as Command>::METHOD, "Page.navigate");
+        assert_eq!(
+            serde_json::to_value(SetOnlineOverride {
+                browser_context_id: Some("ctx".into()),
+                online_override: Some(OnlineOverride::Offline),
+            })
+            .unwrap(),
+            json!({"browserContextId": "ctx", "override": "offline"})
+        );
+        assert_eq!(
+            serde_json::to_value(SetOnlineOverride {
+                browser_context_id: None,
+                online_override: None,
+            })
+            .unwrap(),
+            json!({"override": null})
+        );
     }
 
     #[test]

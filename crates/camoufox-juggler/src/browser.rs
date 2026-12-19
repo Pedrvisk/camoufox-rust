@@ -16,6 +16,7 @@ use crate::connection::{Connection, DEFAULT_COMMAND_TIMEOUT};
 use crate::download::{self, DownloadBehavior, DownloadEvent, DownloadEvents};
 use crate::error::{JugglerError, Result};
 use crate::page::JugglerPage;
+use crate::protocol::commands::OnlineOverride;
 use crate::protocol::{self, commands};
 
 type DownloadSubscribers =
@@ -320,6 +321,36 @@ impl JugglerBrowser {
             .call(None, &command, DEFAULT_COMMAND_TIMEOUT)
             .await?;
         Ok(())
+    }
+
+    /// Forces a browser context online or offline
+    /// (`Browser.setOnlineOverride`).
+    ///
+    /// While offline, requests fail and `navigator.onLine` is `false`;
+    /// `None` restores the real network state. See also
+    /// [`JugglerBrowser::set_offline`].
+    pub async fn set_online_override(
+        &self,
+        browser_context_id: Option<&str>,
+        online_override: Option<OnlineOverride>,
+    ) -> Result<()> {
+        let command = commands::SetOnlineOverride {
+            browser_context_id: browser_context_id.map(str::to_string),
+            online_override,
+        };
+        self.connection
+            .call(None, &command, DEFAULT_COMMAND_TIMEOUT)
+            .await?;
+        Ok(())
+    }
+
+    /// Emulates losing the network (`true`) or restores it (`false`) for a
+    /// browser context. Shorthand for
+    /// [`JugglerBrowser::set_online_override`].
+    pub async fn set_offline(&self, browser_context_id: Option<&str>, offline: bool) -> Result<()> {
+        let online_override = offline.then_some(OnlineOverride::Offline);
+        self.set_online_override(browser_context_id, online_override)
+            .await
     }
 
     /// Clears the browser's cache (`Browser.clearCache`).
