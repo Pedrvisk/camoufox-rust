@@ -126,19 +126,34 @@ pub struct KeyDescriptor {
 impl KeyDescriptor {
     /// Builds a descriptor for a plain printable key (single ASCII char).
     pub fn printable(ch: char) -> Self {
-        let lower = ch.to_ascii_lowercase();
+        let (code, key_code) = if ch.is_ascii_alphabetic() {
+            let upper = ch.to_ascii_uppercase();
+            (format!("Key{upper}"), upper as u64)
+        } else if ch.is_ascii_digit() {
+            (format!("Digit{ch}"), ch as u64)
+        } else if ch == ' ' {
+            ("Space".to_string(), 32)
+        } else {
+            (String::new(), 0)
+        };
         Self {
             key: ch.to_string(),
-            code: format!("Key{}", ch.to_ascii_uppercase()),
-            key_code: 65 + (lower as u64 - 'a' as u64),
+            code,
+            key_code,
             location: 0,
             repeat: false,
             text: Some(ch.to_string()),
         }
     }
 
-    /// Builds a descriptor for a named key from the common set.
+    /// Builds a descriptor for a named key (`Enter`, `ArrowLeft`,
+    /// `Control`…); a single character is treated as
+    /// [`KeyDescriptor::printable`].
     pub fn named(name: &str) -> Self {
+        let mut chars = name.chars();
+        if let (Some(ch), None) = (chars.next(), chars.next()) {
+            return Self::printable(ch);
+        }
         let (key, code, key_code) = match name {
             "Enter" | "Return" => ("Enter", "Enter", 13u64),
             "Tab" => ("Tab", "Tab", 9),
@@ -156,9 +171,13 @@ impl KeyDescriptor {
             "ArrowRight" => ("ArrowRight", "ArrowRight", 39),
             "Space" => (" ", "Space", 32),
             "Shift" | "ShiftLeft" => ("Shift", "ShiftLeft", 16),
+            "ShiftRight" | "RightShift" => ("Shift", "ShiftRight", 16),
             "Control" | "ControlLeft" => ("Control", "ControlLeft", 17),
+            "ControlRight" | "RightControl" => ("Control", "ControlRight", 17),
             "Alt" | "AltLeft" => ("Alt", "AltLeft", 18),
-            "Meta" | "MetaLeft" => ("Meta", "MetaLeft", 224),
+            "AltRight" | "RightAlt" => ("Alt", "AltRight", 18),
+            "Meta" | "MetaLeft" => ("Meta", "MetaLeft", 91),
+            "MetaRight" | "RightMeta" => ("Meta", "MetaRight", 93),
             "F1" => ("F1", "F1", 112),
             "F2" => ("F2", "F2", 113),
             "F3" => ("F3", "F3", 114),
@@ -173,11 +192,18 @@ impl KeyDescriptor {
             "F12" => ("F12", "F12", 123),
             other => (other, other, 0),
         };
+        // Firefox rejects a left/right modifier code with the standard
+        // location (NS_ERROR_ILLEGAL_VALUE).
+        let location = match code {
+            "ShiftLeft" | "ControlLeft" | "AltLeft" | "MetaLeft" => 1,
+            "ShiftRight" | "ControlRight" | "AltRight" | "MetaRight" => 2,
+            _ => 0,
+        };
         Self {
             key: key.to_string(),
             code: code.to_string(),
             key_code,
-            location: if name.starts_with("Right") { 2 } else { 0 },
+            location,
             repeat: false,
             text: if key_code == 32 {
                 Some(" ".into())
@@ -436,7 +462,11 @@ impl JugglerPage {
 
     /// Presses and releases a named key with modifiers held.
     pub async fn press_key_with(&self, name: &str, modifiers: Modifiers) -> Result<()> {
-        let descriptor = KeyDescriptor::named(name);
+        let mut descriptor = KeyDescriptor::named(name);
+        // A shortcut (Ctrl/Alt/Meta held) inserts no text.
+        if modifiers.0 & !Modifiers::SHIFT.0 != 0 {
+            descriptor.text = None;
+        }
         // Modifiers are dispatched as their own down/up pair first.
         self.hold_modifiers(modifiers).await?;
         self.dispatch_key(KeyEventType::Down, &descriptor).await?;
@@ -588,6 +618,16 @@ mod tests {
 
         let right_shift = KeyDescriptor::named("RightShift");
         assert_eq!(right_shift.location, 2);
+
+        let control = KeyDescriptor::named("Control");
+        assert_eq!(
+            (control.code.as_str(), control.location),
+            ("ControlLeft", 1)
+        );
+        let a = KeyDescriptor::named("a");
+        assert_eq!((a.code.as_str(), a.key_code), ("KeyA", 65));
+        assert_eq!(KeyDescriptor::printable('7').code, "Digit7");
+        assert_eq!(KeyDescriptor::printable('7').key_code, 55);
 
         // Unknown keys fall back to the name as-is.
         let unknown = KeyDescriptor::named("Pause");
