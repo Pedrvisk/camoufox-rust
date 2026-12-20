@@ -29,9 +29,6 @@ crates.io):
 
 ## Features
 
-What is new in camoufox-rust since 0.9.1. Each crate README documents the
-whole API, including everything that was already there.
-
 - **Scheduled automations** — the new optional `camoufox-automation`
   crate runs Rhai scripts on cron, interval or one-off schedules, with a
   run history, encrypted secrets and `camoufox auto` in the CLI (see
